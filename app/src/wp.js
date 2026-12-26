@@ -61,9 +61,10 @@ export function projectedRange(format, { score, wickets, ballsRemaining }) {
   const i1 = cache.innings1?.[format];
   if (!i1 || !i1.meta || !i1.meta.balls) return null;
   const wk = Math.min(Math.max(Math.round(wickets), 0), 9);
-  const b = Math.min(Math.max(Math.round(ballsRemaining), 1), i1.meta.balls);
+  const nb = i1.meta.balls + 1;                       // the range table has an unused index 0
+  const b = Math.min(Math.max(Math.round(ballsRemaining), 0), i1.meta.balls);
   const bin = rrBin(format, score, ballsRemaining, i1.meta.balls);
-  const idx = ((bin * 10 + wk) * i1.meta.balls + (b - 1)) * 2;
+  const idx = ((bin * 10 + wk) * nb + b) * 2;
   const view = new Int16Array(i1.range.buffer, i1.range.byteOffset, i1.range.byteLength / 2);
   return [score + view[idx], score + view[idx + 1]];
 }

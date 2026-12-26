@@ -36,7 +36,7 @@ CALIB_END = "2023-01-01"
 FORMATS = {"T20": {"balls": 120, "max_added": 180, "max_score": 240, "par_rr": 8.0},
            "ODI": {"balls": 300, "max_added": 260, "max_score": 400, "par_rr": 5.5}}
 RR_BINS = 3   # slow / par / fast relative to the format's par scoring rate
-SCORE_STEP = 4
+SCORE_STEP = 2
 
 
 def load_first_innings():
@@ -194,7 +194,7 @@ def export_web_tables(dist, iso, chase_p, fmt, q, k):
     qpath = OUT / f"innings1_range_{fmt.lower()}.bin.gz"
     qpath.write_bytes(gzip.compress(band.tobytes(), 9))
     meta["range_gz_bytes"] = qpath.stat().st_size
-    meta["range_layout"] = "((rr_bin*10 + wickets)*balls + (balls_remaining-1))*2 + [low, high]"
+    meta["range_layout"] = "((rr_bin*10 + wickets)*(balls+1) + balls_remaining)*2 + [low, high]"
     meta["range_widen_factor"] = float(k)
     # keep the browser manifest in sync so the app knows the table geometry
     mpath = OUT / "manifest.json"
