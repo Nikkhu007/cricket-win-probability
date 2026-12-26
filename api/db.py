@@ -40,18 +40,26 @@ def _rows(cur) -> list[dict[str, Any]]:
     return [dict(zip(cols, row)) for row in cur.fetchall()]
 
 
-def list_matches(fmt: str | None = None, limit: int = 20) -> list[dict]:
+def list_matches(fmt: str | None = None, limit: int = 20, offset: int = 0) -> tuple[list[dict], int]:
     with cursor() as cur:
         if fmt:
             cur.execute(
-                "select match_key, match_type, match_date, chasing_team, target, chase_won "
-                "from matches where match_type = %s order by match_date desc limit %s",
-                (fmt, limit))
+                "select match_key, match_type, match_date, chasing_team, target, chase_won, "
+                "count(*) over() as _total_count "
+                "from matches where match_type = %s "
+                "order by match_date desc limit %s offset %s",
+                (fmt, limit, offset))
         else:
             cur.execute(
-                "select match_key, match_type, match_date, chasing_team, target, chase_won "
-                "from matches order by match_date desc limit %s", (limit,))
-        return _rows(cur)
+                "select match_key, match_type, match_date, chasing_team, target, chase_won, "
+                "count(*) over() as _total_count "
+                "from matches order by match_date desc limit %s offset %s",
+                (limit, offset))
+        rows = _rows(cur)
+        total = int(rows[0]["_total_count"]) if rows else 0
+        for r in rows:
+            r.pop("_total_count", None)
+        return rows, total
 
 
 def get_match(match_key: str) -> dict | None:
@@ -64,13 +72,18 @@ def get_match(match_key: str) -> dict | None:
         return rows[0] if rows else None
 
 
-def chase_states(match_key: str, limit: int = 500) -> list[dict]:
+def chase_states(match_key: str, limit: int = 500, offset: int = 0) -> tuple[list[dict], int]:
     with cursor() as cur:
         cur.execute(
-            "select seq, ball, score, wickets, runs_required, balls_remaining "
-            "from deliveries where match_key = %s order by seq limit %s",
-            (match_key, limit))
-        return _rows(cur)
+            "select seq, ball, score, wickets, runs_required, balls_remaining, "
+            "count(*) over() as _total_count "
+            "from deliveries where match_key = %s order by seq limit %s offset %s",
+            (match_key, limit, offset))
+        rows = _rows(cur)
+        total = int(rows[0]["_total_count"]) if rows else 0
+        for r in rows:
+            r.pop("_total_count", None)
+        return rows, total
 
 
 def state_at(match_key: str, seq: int) -> dict | None:

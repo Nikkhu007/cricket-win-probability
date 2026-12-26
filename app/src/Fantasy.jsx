@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useDebouncedValue } from "./useDebouncedValue.js";
 
 // Fantasy XI: the optimizer's picks for a recent match, with the reason each
 // player is in, the credit cost and, in replay, what they actually scored.
@@ -75,13 +76,14 @@ export default function Fantasy() {
       .catch((e) => setErr(e.message));
   }, []);
 
+  const debouncedQ = useDebouncedValue(q, 200);
   const pool = useMemo(() => {
     if (!data) return [];
-    const s = q.trim().toLowerCase();
+    const s = debouncedQ.trim().toLowerCase();
     return data.filter(
       (m) => !s || `${m.teams.join(" ")} ${m.competition} ${m.venue} ${m.date}`.toLowerCase().includes(s)
     );
-  }, [data, q]);
+  }, [data, debouncedQ]);
 
   if (err) return <p className="err">Could not load fantasy data: {err}</p>;
   if (!data) return <p className="muted">Loading the XI…</p>;

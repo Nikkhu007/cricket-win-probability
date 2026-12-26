@@ -3,6 +3,7 @@ import { loadModels, lookup, lookupProjection, projectedRange } from "./wp.js";
 import { fetchLive, postCall } from "./live.js";
 import Fantasy from "./Fantasy.jsx";
 import Record from "./Record.jsx";
+import { useDebouncedValue } from "./useDebouncedValue.js";
 
 const PAR_TARGET = { T20: 160, ODI: 280 };
 // The record tab needs the Worker's /record endpoint; flip this when it deploys.
@@ -97,10 +98,11 @@ export default function App() {
   const pool = useMemo(() => matches.filter((m) => m.format === format), [matches, format]);
   const selected = useMemo(() => pool.find((m) => m.id === matchId) || pool[0] || null, [pool, matchId]);
 
-  // Picker list: search-filtered, grouped by series, and always keeping the
-  // current selection visible so the select never goes blank.
+  // Picker list: search-filtered (debounced), grouped by series, and always
+  // keeping the current selection visible so the select never goes blank.
+  const debouncedQ = useDebouncedValue(q, 200);
   const groups = useMemo(() => {
-    const s = q.trim().toLowerCase();
+    const s = debouncedQ.trim().toLowerCase();
     const hit = (m) =>
       !s || `${m.team} ${m.competition || ""} ${m.date} ${m.target}`.toLowerCase().includes(s);
     let list = pool.filter(hit);
@@ -112,7 +114,7 @@ export default function App() {
       by.get(k).push(m);
     }
     return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [pool, q, selected]);
+  }, [pool, debouncedQ, selected]);
 
   useEffect(() => {
     if (!selected) return;

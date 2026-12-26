@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from api import db
+from api import cache, db
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / "src") not in sys.path:
@@ -131,6 +131,10 @@ def features_from_state(state: MatchState, input_features: list[str] | None = No
 
 
 def predict(state: MatchState) -> Prediction:
+    ck = cache.predict_key(state)
+    cached = cache.get_json(ck)
+    if cached is not None:
+        return Prediction(**cached)
     if not _MODELS:
         load_models()
     bundle = _MODELS.get(state.format.lower())
@@ -141,7 +145,7 @@ def predict(state: MatchState) -> Prediction:
     calibrator = bundle.get("calibrator")
     calibrated = calibrator.predict(raw) if calibrator is not None else raw
     p = float(np.clip(calibrated[0], 0.01, 0.99))
-    return Prediction(
+    result = Prediction(
         win_probability=round(p, 4),
         lose_probability=round(1 - p, 4),
         runs_required=int(info["runs_required"]),
@@ -154,13 +158,15 @@ def predict(state: MatchState) -> Prediction:
                "trained_at": bundle.get("trained_at", "unknown"),
                "train_window": bundle.get("train_window", [])},
     )
+    cache.set_json(ck, result.model_dump())
+    return result
 
 
 @app.get("/health")
 def health():
     if not _MODELS:
         load_models()
-    return {"status": "ok", "models": sorted(_MODELS)}
+    return {"status": "ok", "models": sorted(_MODELS), "cache": cache.health_info()}
 
 
 @app.get("/model-info")
@@ -191,28 +197,66 @@ def _require_db():
 
 
 @app.get("/matches")
-def matches(format: Literal["T20", "ODI"] | None = None, limit: int = 20):
-    """Recent matches from Postgres (Supabase)."""
+def matches(format: Literal["T20", "ODI"] | None = None, limit: int = 20, offset: int = 0):
+    """Recent matches from Postgres (Supabase), paginated."""
     _require_db()
     if limit < 1 or limit > 200:
         raise HTTPException(400, "limit must be between 1 and 200")
-    return {"matches": db.list_matches(format, limit)}
+    if offset < 0:
+        raise HTTPException(400, "offset must be >= 0")
+    ck = f"wp:matches:v1:{format or 'all'}:{limit}:{offset}"
+    cached = cache.get_json(ck)
+    if cached is not None:
+        return cached
+    rows, total = db.list_matches(format, limit, offset)
+    body = {
+        "matches": rows,
+        "limit": limit,
+        "offset": offset,
+        "total": total,
+        "has_more": offset + len(rows) < total,
+    }
+    cache.set_json(ck, body, ttl=cache.DB_TTL)
+    return body
 
 
 @app.get("/matches/{match_key}")
 def match(match_key: str):
     _require_db()
+    ck = f"wp:match:v1:{match_key}"
+    cached = cache.get_json(ck)
+    if cached is not None:
+        return cached
     row = db.get_match(match_key)
     if row is None:
         raise HTTPException(404, f"no match {match_key}")
+    cache.set_json(ck, row, ttl=cache.DB_TTL)
     return row
 
 
 @app.get("/matches/{match_key}/states")
-def match_states(match_key: str, limit: int = 500):
-    """The ball-by-ball chase states for one match."""
+def match_states(match_key: str, limit: int = 500, offset: int = 0):
+    """The ball-by-ball chase states for one match, paginated."""
     _require_db()
-    return {"match_key": match_key, "states": db.chase_states(match_key, limit)}
+    if limit < 1 or limit > 1000:
+        raise HTTPException(400, "limit must be between 1 and 1000")
+    if offset < 0:
+        raise HTTPException(400, "offset must be >= 0")
+    ck = f"wp:states:v1:{match_key}:{limit}:{offset}"
+    cached = cache.get_json(ck)
+    if cached is not None:
+        return cached
+    rows, total = db.chase_states(match_key, limit, offset)
+    body = {
+        "match_key": match_key,
+        "states": rows,
+        "limit": limit,
+        "offset": offset,
+        "total": total,
+        "has_more": offset + len(rows) < total,
+    }
+    cache.set_json(ck, body, ttl=cache.DB_TTL)
+    return body
 
 
 @app.get("/matches/{match_key}/predict")

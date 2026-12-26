@@ -259,8 +259,10 @@ async function resolvePending(env, { force = false } = {}) {
   const byId = new Map((payload.data || []).map((m) => [m.id, m]));
   const still = [];
   let resolved = 0;
-  for (const id of pending) {
-    const entry = await readCache(env, `call:${id}`);
+  const loaded = await Promise.all(pending.map((id) => readCache(env, `call:${id}`)));
+  for (let i = 0; i < pending.length; i += 1) {
+    const id = pending[i];
+    const entry = loaded[i];
     if (!entry || entry.status !== "pending") continue;
     const match = byId.get(id);
     const age = Date.now() - (entry.lastTs || 0);
@@ -282,14 +284,15 @@ async function resolvePending(env, { force = false } = {}) {
 }
 
 async function recordList(env) {
-  const pending = await readPending(env);
-  const entries = [];
-  for (const id of pending) {
-    const e = await readCache(env, `call:${id}`);
-    if (e) entries.push(e);
-  }
+  const [pending, history] = await Promise.all([
+    readPending(env),
+    readCache(env, "record:resolved"),
+  ]);
+  const pendingEntries = (
+    await Promise.all(pending.map((id) => readCache(env, `call:${id}`)))
+  ).filter(Boolean);
+  const entries = [...pendingEntries];
   // resolved entries are discovered from the recent live state history
-  const history = await readCache(env, "record:resolved");
   if (Array.isArray(history)) entries.push(...history);
   const sorted = entries.sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
   const resolved = sorted.filter((e) => e.status === "resolved");
