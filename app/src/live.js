@@ -29,6 +29,23 @@ export async function fetchRecord(timeoutMs = 6000) {
   }
 }
 
+// Squad list for a match. The free feed has squads, not the playing XI.
+export async function fetchSquad(id, timeoutMs = 6000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${LIVE_URL.replace(/\/live$/, "")}/squad?id=${encodeURIComponent(id)}`, {
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return { ok: false };
+    return { ok: true, ...(await res.json()) };
+  } catch {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchLive(timeoutMs = 4000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);

@@ -10,6 +10,7 @@
 //     with quotaExhausted: true, so the app keeps working (fail soft).
 
 const UPSTREAM = "https://api.cricapi.com/v1/currentMatches";
+const SQUAD_API = "https://api.cricapi.com/v1/match_squad";
 // Adaptive cache: cheap in the middle overs, quick at the death.
 const TTL_FIRST_INNINGS = 600;
 const TTL_MIDDLE = 180;      // chase, more than 30 balls left
@@ -111,6 +112,13 @@ function toState(m) {
     date: m.dateTimeGMT,
     teams: m.teams,
     battingTeam: batting,
+    toss: m.tossWinner ? { winner: m.tossWinner, choice: m.tossChoice || "" } : null,
+    innings: innings.map((s) => ({
+      team: String(s.inning || "").replace(/\s*Inning.*$/i, "").replace(/,.*$/, ""),
+      r: s.r,
+      w: s.w,
+      o: s.o,
+    })),
   };
   if (!second) {
     return { ...base, phase: "first_innings", score: first.r, wickets: first.w, overs: first.o };
@@ -361,6 +369,39 @@ export default {
       }
       const entry = await saveCall(env, { ...body, matchId, prob });
       return json({ saved: !!entry, matchId, samples: entry ? entry.samples : 0 }, noStore);
+    }
+
+    if (url.pathname === "/squad") {
+      const id = url.searchParams.get("id") || "";
+      if (!id) return json({ error: "id required" }, cors, 400);
+      const key = `squad:${id}`;
+      const cachedSquad = await readCache(env, key);
+      if (cachedSquad) return json({ ...cachedSquad, cached: true }, noStore);
+      const q2 = await quota(env);
+      if (q2.hits >= SAFE_LIMIT) return json({ squads: [], quotaExhausted: true }, noStore);
+      try {
+        const res = await fetch(`${SQUAD_API}?apikey=${env.CRICKET_API_KEY}&id=${encodeURIComponent(id)}`, {
+          headers: { accept: "application/json" },
+          cf: { cacheTtl: 0 },
+        });
+        const payload = await res.json();
+        await bumpQuota(env, q2.key, q2.hits);
+        const squads = (payload.data || []).map((t) => ({
+          team: t.teamName,
+          players: (t.players || []).map((p) => p.name).filter(Boolean),
+        }));
+        const body = { squads, note: "squad list, not the playing XI" };
+        if (squads.length) {
+          try {
+            await env.CRICKET_CACHE.put(key, JSON.stringify(body), { expirationTtl: 60 * 60 * 6 });
+          } catch {
+            /* cache best effort */
+          }
+        }
+        return json(body, noStore);
+      } catch (err) {
+        return json({ squads: [], error: String(err) }, noStore);
+      }
     }
 
     if (url.pathname === "/record") {

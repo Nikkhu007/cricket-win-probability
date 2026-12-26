@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { loadModels, lookup, lookupProjection, projectedRange } from "./wp.js";
-import { fetchLive, postCall } from "./live.js";
+import { fetchLive, postCall, fetchSquad } from "./live.js";
 import Fantasy from "./Fantasy.jsx";
 import Record from "./Record.jsx";
 
@@ -217,10 +217,20 @@ export default function App() {
     <Shell>
       <div className="row-head">
         <h1>Chase win probability</h1>
-        <div className="seg">
-          {["T20", "ODI"].map((f) => (
-            <button key={f} className={format === f ? "on" : ""} onClick={() => setFormat(f)}>{f}</button>
-          ))}
+        <div className="head-right">
+          <a
+            className="watch-head"
+            href="https://www.jiohotstar.com/in/sports/cricket"
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            Watch
+          </a>
+          <div className="seg">
+            {["T20", "ODI"].map((f) => (
+              <button key={f} className={format === f ? "on" : ""} onClick={() => setFormat(f)}>{f}</button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -328,6 +338,8 @@ function Shell({ children }) { return <main className="app">{children}</main>; }
 // yet, so it shows the same projection and likely-total band as replay, and
 // says plainly that the target is not set.
 function LiveCard({ match }) {
+  const [squad, setSquad] = useState(null);
+  const [showSquad, setShowSquad] = useState(false);
   const first = match.phase === "first_innings";
   const totalBalls = match.format === "T20" ? 120 : 300;
   const ballsRemaining = first
@@ -363,6 +375,46 @@ function LiveCard({ match }) {
         ) : (
           <> · need {match.runsRequired} off {ballsRemaining}</>
         )}
+      </div>
+      <div className="live-meta">
+        {match.teams && <div className="live-teams">{match.teams.join(" vs ")}</div>}
+        {match.venue && <div className="live-venue">{match.venue}</div>}
+        {match.toss && (
+          <div className="live-toss">
+            {match.toss.winner} won the toss and chose to {match.toss.choice || "bat"}
+          </div>
+        )}
+        {match.innings && match.innings.length > 0 && (
+          <div className="live-innings">
+            {match.innings.map((i, k) => (
+              <span key={k}>
+                {i.team} {i.r}/{i.w} ({i.o})
+              </span>
+            ))}
+          </div>
+        )}
+        <button
+          className="live-squad-btn"
+          onClick={() => {
+            setShowSquad((v) => !v);
+            if (!squad) fetchSquad(match.id).then((r) => setSquad(r.ok ? r : { squads: [] }));
+          }}
+        >
+          {showSquad ? "Hide squads" : "Squads"}
+        </button>
+        {showSquad && squad && (
+          <div className="live-squad">
+            {(squad.squads || []).map((t) => (
+              <div key={t.team}>
+                <b>{t.team}</b>: {t.players.join(", ")}
+              </div>
+            ))}
+            {(!squad.squads || !squad.squads.length) && <div>Squads not published for this match.</div>}
+          </div>
+        )}
+        <div className="live-note">
+          The free feed has squads, not the playing XI, and no striker, non-striker or current bowler.
+        </div>
       </div>
       <div className="live-status">
         {match.status}
