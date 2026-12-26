@@ -10,8 +10,11 @@
 //     with quotaExhausted: true, so the app keeps working (fail soft).
 
 const UPSTREAM = "https://api.cricapi.com/v1/currentMatches";
-const TTL_LIVE = 180;
-const TTL_IDLE = 1800;
+// Adaptive cache: cheap in the middle overs, quick at the death.
+const TTL_FIRST_INNINGS = 600;
+const TTL_MIDDLE = 180;      // chase, more than 30 balls left
+const TTL_DEATH = 60;        // chase, last five overs
+const TTL_IDLE = 1800;       // no live India match
 const SAFE_LIMIT = 90;
 const ALLOWED_ORIGINS = [
   "https://cricket-win-probability-dyk.pages.dev",
@@ -28,6 +31,14 @@ function corsHeaders(origin) {
     "Vary": "Origin",
     "Cache-Control": "public, max-age=60",
   };
+}
+
+function cacheTtl(data) {
+  if (!data || !data.live || !data.match) return TTL_IDLE;
+  const m = data.match;
+  if (m.phase === "first_innings") return TTL_FIRST_INNINGS;
+  if (typeof m.ballsRemaining === "number" && m.ballsRemaining <= 30) return TTL_DEATH;
+  return TTL_MIDDLE;
 }
 
 const json = (body, cors, status = 200) =>
@@ -130,7 +141,7 @@ export default {
     const now = Date.now();
     const cached = await readCache(env, "live");
     const age = cached ? Math.floor((now - cached.at) / 1000) : null;
-    const ttl = cached && cached.data && cached.data.live ? TTL_LIVE : TTL_IDLE;
+    const ttl = cacheTtl(cached && cached.data);
     if (cached && age !== null && age < ttl) {
       return json({ ...cached.data, cached: true, ageSeconds: age }, cors);
     }

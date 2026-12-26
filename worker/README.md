@@ -5,8 +5,8 @@ an API key.
 
 - Upstream: CricAPI / cricketdata.org `currentMatches`, free tier 100 calls/day.
 - The key is a Worker secret: `npx wrangler secret put CRICKET_API_KEY`.
-- Caching in KV: a live state is reused for 180 s, "no live India match" for
-  30 min. Upstream calls stop at 90/day and the last cached answer is served
+- Adaptive caching in KV: first innings 600 s, chase 180 s while more than
+  30 balls remain, 60 s in the last five overs, "no live India match" 30 min. Upstream calls stop at 90/day and the last cached answer is served
   with `quotaExhausted: true`.
 
 ## Call budget
@@ -14,15 +14,17 @@ an API key.
 The free plan is 100 hits/day, and the API counts every request, including the
 ones that find no India match.
 
-| Cache TTL | Calls during a 3.5 h T20 | Fits 100/day |
-|---|---|---|
-| 120 s | ~105 | no |
-| 180 s | ~70 | yes, with room |
-| 300 s | ~42 | yes |
+| Schedule | Calls for a full T20 |
+|---|---|
+| flat 120 s | ~105 (over the limit) |
+| flat 180 s | ~70 |
+| adaptive: 600 s innings 1, 180 s middle, 60 s death | ~55 |
+| flat 180 s everywhere | ~70 |
 
-`TTL_LIVE` is 180 s: that is the setting that fits the 100/day limit for a full
-T20, and outside a live India match the 30-minute idle cache keeps idle
-browsing nearly free.
+The Worker uses the adaptive schedule: 300 s during the first innings, 180 s
+through the middle of the chase, 60 s for the last five overs, and the 30-minute
+idle cache when no India match is live. Every request is served from cache
+inside those windows, so a page reload costs nothing.
 - CORS is limited to the Pages domain and local dev ports.
 
 ## Endpoints
