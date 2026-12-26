@@ -6,7 +6,7 @@ import Record from "./Record.jsx";
 
 const PAR_TARGET = { T20: 160, ODI: 280 };
 // The record tab needs the Worker's /record endpoint; flip this when it deploys.
-const RECORD_LIVE = false;
+const RECORD_LIVE = true;
 
 // The whole screen is addressable: format, tab, match and ball, or the hand-set
 // state. Opening a copied link cold restores exactly what the sender saw.

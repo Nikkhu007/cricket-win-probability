@@ -311,6 +311,9 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (url.pathname === "/health") return json({ ok: true, service: "cricket-live" }, cors);
 
+    // the record endpoints must never be served from an edge cache
+    const noStore = { ...cors, "Cache-Control": "no-store" };
+
     if (url.pathname === "/call" && request.method === "POST") {
       let body;
       try {
@@ -322,13 +325,13 @@ export default {
         return json({ error: "matchId and prob required" }, cors, 400);
       }
       const entry = await saveCall(env, body);
-      return json({ saved: !!entry, matchId: body.matchId, samples: entry ? entry.samples : 0 }, cors);
+      return json({ saved: !!entry, matchId: body.matchId, samples: entry ? entry.samples : 0 }, noStore);
     }
 
     if (url.pathname === "/record") {
       const resolution = await resolvePending(env);
       const body = await recordList(env);
-      return json({ ...body, resolution }, cors);
+      return json({ ...body, resolution }, noStore);
     }
 
     if (url.pathname !== "/live") return json({ error: "not found" }, cors, 404);

@@ -74,3 +74,13 @@ that moved the number most, the biggest scoring over, wicket clusters. Text and
 numbers only, no video, and the UI says so. PWA shell with manifest, icons and a
 service worker that is network-first for navigations (an earlier cache-first
 worker served stale pages) and cache-first only for hashed assets.
+
+## Track record (v3.1, 2026-12-26)
+The Worker now writes every live call the app shows into KV (one record per
+match: opening call, latest call, sample count), resolves it against the result,
+and serves it at GET /record. Resolution runs three ways so a call is never left
+dangling: the /live poll that sees the match end, any /record read, and a
+two-hourly cron that spends an API call only when something is pending.
+Unresolved calls expire after three days. The app's Record tab reads it back.
+Verified with a test call: POST /call, then /record showed it pending; the test
+row was then removed so the public record starts empty.
