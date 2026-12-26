@@ -90,7 +90,7 @@ export default function App() {
         </div>
       </div>
 
-      {live && live.ok && live.live && live.match && live.match.phase === "chase" && (
+      {live && live.ok && live.live && live.match && (
         <LiveCard match={live.match} />
       )}
 
@@ -157,26 +157,56 @@ export default function App() {
 
 function Shell({ children }) { return <main className="app">{children}</main>; }
 
+// The live card covers both innings. In the first innings there is no target
+// yet, so it shows the same projection and likely-total band as replay, and
+// says plainly that the target is not set.
 function LiveCard({ match }) {
-  const p = lookup(match.format, {
-    runsRequired: match.runsRequired,
-    ballsRemaining: match.ballsRemaining,
-    wickets: match.wickets,
-    target: match.target,
-  });
+  const first = match.phase === "first_innings";
+  const totalBalls = match.format === "T20" ? 120 : 300;
+  const ballsRemaining = first
+    ? Math.max(totalBalls - oversToBalls(match.overs), 1)
+    : match.ballsRemaining;
+  const p = first
+    ? lookupProjection(match.format, { score: match.score, wickets: match.wickets, ballsRemaining })
+    : lookup(match.format, {
+        runsRequired: match.runsRequired,
+        ballsRemaining,
+        wickets: match.wickets,
+        target: match.target,
+      });
+  const band = first
+    ? projectedRange(match.format, { score: match.score, wickets: match.wickets, ballsRemaining })
+    : null;
   const pct = p == null ? null : Math.round(p * 1000) / 10;
   return (
     <section className="live">
       <div className="live-head"><span className="dot" /> LIVE · {match.format}</div>
       <div className="live-name">{match.name}</div>
-      <div className="live-prob">{pct == null ? "—" : pct}<span>%</span></div>
-      <div className="live-state">
-        {match.score}/{match.wickets} after {match.overs} ov · need {match.runsRequired} off {match.ballsRemaining}
+      <div className={`tag ${first ? "tag-proj" : "tag-chase"}`}>
+        {first
+          ? `PROJECTION · ${match.battingTeam ? `${match.battingTeam} to win` : "batting side wins"}`
+          : "CHASE · chasing side wins"}
       </div>
+      <div className="live-prob">{pct == null ? "—" : pct}<span>%</span></div>
       <div className="bar"><div style={{ width: `${pct ?? 0}%` }} /></div>
+      <div className="live-state">
+        {match.score}/{match.wickets} after {match.overs} ov
+        {first ? (
+          <> · likely <b>{band ? `${band[0]}–${band[1]}` : "—"}</b> · target not yet set</>
+        ) : (
+          <> · need {match.runsRequired} off {ballsRemaining}</>
+        )}
+      </div>
       <div className="live-status">{match.status}</div>
     </section>
   );
+}
+
+function oversToBalls(o) {
+  const v = Number(o);
+  if (!Number.isFinite(v) || v < 0) return 0;
+  const whole = Math.floor(v);
+  return whole * 6 + Math.min(Math.round((v - whole) * 10), 5);
 }
 
 function Prob({ p }) {
