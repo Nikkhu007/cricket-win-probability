@@ -64,6 +64,24 @@ def test_rejects_bad_overs():
     assert r.status_code == 422
 
 
+def test_rejects_overs_exceeding_format():
+    r_t20 = client.post("/predict", json={"format": "T20", "innings": 2, "score": 90,
+                                          "wickets": 3, "overs": 21.0, "target": 180})
+    assert r_t20.status_code == 422
+    r_odi = client.post("/predict", json={"format": "ODI", "innings": 2, "score": 180,
+                                          "wickets": 4, "overs": 51.0, "target": 300})
+    assert r_odi.status_code == 422
+
+
+def test_predict_handles_none_calibrator(monkeypatch):
+    import api.main as api_main
+    api_main.load_models()
+    orig = api_main._MODELS["t20"]
+    monkeypatch.setitem(api_main._MODELS, "t20", {**orig, "calibrator": None})
+    d = post()
+    assert 0.01 <= d["win_probability"] <= 0.99
+
+
 def test_api_features_match_training_features():
     """The API must build exactly the features the model was trained on."""
     st = MatchState(format="T20", innings=2, score=97, wickets=4, overs=12.3, target=176)

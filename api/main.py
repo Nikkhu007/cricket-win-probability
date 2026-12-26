@@ -8,6 +8,7 @@ No secrets are needed to run this service; configuration comes from the
 environment (MODELS_DIR, PORT).
 """
 import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -16,15 +17,20 @@ import joblib
 import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api import db
 
-MODELS_DIR = Path(os.environ.get("MODELS_DIR", Path(__file__).resolve().parent.parent / "models"))
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
 
-# Must match CORE_FEATURES in ../src/features.py, in this order.
-INPUT_FEATURES = ["runs_required", "balls_remaining", "wickets_remaining",
-                  "required_run_rate", "current_run_rate", "rate_gap"]
+from features import CORE_FEATURES, state_features  # noqa: E402
+
+MODELS_DIR = Path(os.environ.get("MODELS_DIR", ROOT / "models"))
+
+# Default feature list for legacy bundles without an explicit input_features key.
+INPUT_FEATURES = CORE_FEATURES
 
 _MODELS = {}
 
@@ -77,6 +83,13 @@ class MatchState(BaseModel):
             raise ValueError("only the second innings (a chase) is supported")
         return v
 
+    @model_validator(mode="after")
+    def _overs_within_format(self):
+        max_overs = 20 if self.format == "T20" else 50
+        if self.balls_bowled() > self.total_balls():
+            raise ValueError(f"overs cannot exceed {max_overs}.0 for {self.format}")
+        return self
+
     def balls_bowled(self) -> int:
         whole = int(self.overs)
         return whole * self.balls_per_over + round((self.overs - whole) * 10)
@@ -97,22 +110,23 @@ class Prediction(BaseModel):
     model: dict
 
 
-def features_from_state(state: MatchState) -> np.ndarray:
-    total = state.total_balls()
-    balls_bowled = min(state.balls_bowled(), total)
-    balls_remaining = max(total - balls_bowled, 1)
-    runs_required = max(state.target - state.score, 0)
-    wickets_remaining = 10 - state.wickets
-    required_run_rate = runs_required * 6.0 / balls_remaining
-    current_run_rate = state.score * 6.0 / max(balls_bowled, 1)
-    row = [runs_required, balls_remaining, wickets_remaining, required_run_rate,
-           current_run_rate, required_run_rate - current_run_rate]
-    return np.array([row], dtype=np.float32), {
-        "runs_required": runs_required,
-        "balls_remaining": balls_remaining,
-        "wickets_remaining": wickets_remaining,
-        "required_run_rate": required_run_rate,
-        "current_run_rate": current_run_rate,
+def features_from_state(state: MatchState, input_features: list[str] | None = None):
+    names = input_features or INPUT_FEATURES
+    row = state_features(
+        state.format,
+        state.score,
+        state.wickets,
+        min(state.balls_bowled(), state.total_balls()),
+        state.target,
+        state.total_balls(),
+    )
+    X = np.array([[row[f] for f in names]], dtype=np.float32)
+    return X, {
+        "runs_required": row["runs_required"],
+        "balls_remaining": row["balls_remaining"],
+        "wickets_remaining": row["wickets_remaining"],
+        "required_run_rate": row["required_run_rate"],
+        "current_run_rate": row["current_run_rate"],
     }
 
 
@@ -122,9 +136,11 @@ def predict(state: MatchState) -> Prediction:
     bundle = _MODELS.get(state.format.lower())
     if bundle is None:
         raise HTTPException(503, f"no model loaded for {state.format}")
-    X, info = features_from_state(state)
+    X, info = features_from_state(state, bundle.get("input_features"))
     raw = bundle["model"].predict_proba(X)[:, 1]
-    p = float(np.clip(bundle["calibrator"].predict(raw)[0], 0.01, 0.99))
+    calibrator = bundle.get("calibrator")
+    calibrated = calibrator.predict(raw) if calibrator is not None else raw
+    p = float(np.clip(calibrated[0], 0.01, 0.99))
     return Prediction(
         win_probability=round(p, 4),
         lose_probability=round(1 - p, 4),

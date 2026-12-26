@@ -50,7 +50,8 @@ def load_first_innings():
 
 def chase_start_prob(fmt, max_target):
     bundle = joblib.load(MODELS / f"wp_{fmt.lower()}.joblib")
-    model, iso = bundle["model"], bundle["calibrator"]
+    model = bundle["model"]
+    calibrator = bundle.get("calibrator")
     total = FORMATS[fmt]["balls"]
     targets = np.arange(1, max_target + 1, dtype=np.float32)
     rr = targets.astype(np.float32)
@@ -59,7 +60,9 @@ def chase_start_prob(fmt, max_target):
     rrr = rr * 6.0 / br
     crr = np.zeros_like(rr)
     X = np.column_stack([rr, br, 10.0 - wk, rrr, crr, rrr - crr]).astype(np.float32)
-    return np.clip(iso.predict(model.predict_proba(X)[:, 1]), 0.01, 0.99)
+    raw = model.predict_proba(X)[:, 1]
+    cal = calibrator.predict(raw) if calibrator is not None else raw
+    return np.clip(cal, 0.01, 0.99)
 
 
 def rr_bin(fmt, score, balls_remaining):

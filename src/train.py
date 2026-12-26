@@ -23,7 +23,7 @@ from sklearn.metrics import accuracy_score, brier_score_loss, log_loss, roc_auc_
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import PolynomialFeatures, StandardScaler
 
-from features import FEATURES, state_features
+from features import CORE_FEATURES, FEATURES, state_features
 
 ROOT = Path(__file__).resolve().parent.parent
 PROCESSED = ROOT / "data" / "processed"
@@ -36,10 +36,26 @@ CALIB_END = "2023-01-01"   # 2021-2022 calibrates; everything from 2023 is test
 COLS = ["match_key", "match_type", "date", "score", "wickets", "runs_required",
         "balls_remaining", "won", "target", "total_balls"]
 
-# The six features the shipped model is built on: everything a scoreboard shows.
-CORE_FEATURES = ["runs_required", "balls_remaining", "wickets_remaining",
-                 "required_run_rate", "current_run_rate", "rate_gap"]
 CORE_IDX = [FEATURES.index(f) for f in CORE_FEATURES]
+
+
+class PlattCalibrator:
+    """Smooth monotone logistic calibration on logit(p)."""
+
+    def __init__(self):
+        self.lr = LogisticRegression(C=1e6, max_iter=1000)
+
+    @staticmethod
+    def _logit(p):
+        p = np.clip(np.asarray(p, dtype=np.float64), 1e-6, 1.0 - 1e-6)
+        return np.log(p / (1.0 - p)).reshape(-1, 1)
+
+    def fit(self, p, y):
+        self.lr.fit(self._logit(p), np.asarray(y, dtype=int))
+        return self
+
+    def predict(self, p):
+        return self.lr.predict_proba(self._logit(p))[:, 1]
 
 
 def load_data():
@@ -179,20 +195,29 @@ def train_format(df, fmt, write_reports=True):
     results["selected_model"] = best
 
     cols = CORE_IDX if best.startswith("logistic_poly2") else slice(None)
-    iso = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0)
     p_ca_raw = model.predict_proba(Xca[:, cols])[:, 1]
-    iso.fit(p_ca_raw, yca)
-    # Keep calibration only when it actually helps on the calibration window;
-    # isotonic can cost log loss while improving reliability, and the point of
-    # shipping a probability is that it is both.
-    ll_raw = log_loss(yca, p_ca_raw)
-    ll_iso = log_loss(yca, iso.predict(p_ca_raw))
-    use_iso = ll_iso <= ll_raw
-    results["calibration"] = {"used": bool(use_iso), "calib_log_loss_raw": float(ll_raw),
-                              "calib_log_loss_isotonic": float(ll_iso)}
+    iso = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0).fit(p_ca_raw, yca)
+    platt = PlattCalibrator().fit(p_ca_raw, yca)
+    ll_raw = float(log_loss(yca, p_ca_raw))
+    ll_iso = float(log_loss(yca, iso.predict(p_ca_raw)))
+    ll_platt = float(log_loss(yca, platt.predict(p_ca_raw)))
+    cal_candidates = {
+        "none": (None, ll_raw),
+        "platt": (platt, ll_platt),
+        "isotonic": (iso, ll_iso),
+    }
+    cal_method = min(cal_candidates, key=lambda k: cal_candidates[k][1])
+    calibrator = cal_candidates[cal_method][0]
+    results["calibration"] = {
+        "method": cal_method,
+        "used": cal_method != "none",
+        "calib_log_loss_raw": ll_raw,
+        "calib_log_loss_platt": ll_platt,
+        "calib_log_loss_isotonic": ll_iso,
+    }
 
     p_raw = model.predict_proba(Xte[:, cols])[:, 1]
-    p_cal = iso.predict(p_raw) if use_iso else p_raw
+    p_cal = calibrator.predict(p_raw) if calibrator is not None else p_raw
     results["test_uncalibrated"] = metrics(yte, p_raw)
     results["test_calibrated"] = metrics(yte, p_cal)
     results["test_phases"] = phase_breakdown(te, yte, p_cal)
@@ -208,7 +233,9 @@ def train_format(df, fmt, write_reports=True):
         for runs in (int(total * 0.45), int(total * 0.55)):
             row = state_features(fmt, runs, wickets, overs_done * 6, int(total * 0.8), total)
             X = np.array([[row[f] for f in FEATURES]], dtype=np.float32)
-            p = float(iso.predict(model.predict_proba(X[:, cols])[:, 1])[0])
+            raw_s = model.predict_proba(X[:, cols])[:, 1]
+            cal_s = calibrator.predict(raw_s) if calibrator is not None else raw_s
+            p = float(np.clip(cal_s[0], 0.01, 0.99))
             spot.append({"overs": overs_done, "wickets": wickets, "score": runs,
                          "target": int(total * 0.8), "win_probability": round(p, 4)})
     results["spot_states"] = spot
@@ -216,7 +243,8 @@ def train_format(df, fmt, write_reports=True):
     if write_reports:
         MODELS.mkdir(exist_ok=True)
         REPORTS.mkdir(exist_ok=True)
-        bundle = {"model": model, "calibrator": iso, "format": fmt,
+        bundle = {"model": model, "calibrator": calibrator, "calibration_method": cal_method,
+                  "format": fmt,
                   "input_features": CORE_FEATURES if best.startswith("logistic_poly2") else FEATURES,
                   "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                   "train_window": results["date_range"]["train"],

@@ -22,5 +22,6 @@ venv/
 # frontend build + generated assets
 app/node_modules/
 app/dist/
+app/dist-verify/
 public/data/
 dl.html

@@ -18,6 +18,7 @@ Layout: index = (((t_idx * n_runs) + r_idx) * n_balls + (balls_remaining-1)) * 1
 """
 import gzip
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,6 +26,11 @@ import joblib
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+
+from features import CORE_FEATURES  # noqa: E402
+
 MODELS = ROOT / "models"
 OUT = ROOT / "public" / "data"
 
@@ -38,7 +44,9 @@ FORMATS = {
 
 def build(fmt, cfg):
     bundle = joblib.load(MODELS / f"wp_{fmt.lower()}.joblib")
-    model, iso = bundle["model"], bundle["calibrator"]
+    model = bundle["model"]
+    calibrator = bundle.get("calibrator")
+    input_features = bundle.get("input_features", CORE_FEATURES)
     total_balls, max_runs = cfg["balls"], cfg["max_runs"]
     runs = np.arange(0, max_runs + 1, RUN_STEP, dtype=np.float32)
     balls = np.arange(1, total_balls + 1, dtype=np.float32)
@@ -50,10 +58,29 @@ def build(fmt, cfg):
         rr, br, wk = R.ravel(), B.ravel(), W.ravel()
         score = np.maximum(target - rr, 0.0)
         bowled = np.maximum(total_balls - br, 1.0)
+        wrem = 10.0 - wk
         rrr = rr * 6.0 / np.maximum(br, 1.0)
         crr = score * 6.0 / bowled
-        X = np.column_stack([rr, br, 10.0 - wk, rrr, crr, rrr - crr]).astype(np.float32)
-        p = np.clip(iso.predict(model.predict_proba(X)[:, 1]), 0.01, 0.99)
+        cols = {
+            "runs_required": rr,
+            "balls_remaining": br,
+            "wickets_remaining": wrem,
+            "required_run_rate": rrr,
+            "current_run_rate": crr,
+            "rate_gap": rrr - crr,
+            "balls_remaining_frac": br / total_balls,
+            "wickets_remaining_frac": wrem / 10.0,
+            "log_runs_required": np.log1p(rr),
+            "log_balls_remaining": np.log1p(br),
+            "runs_required_per_wicket": rr / np.maximum(wrem, 1.0),
+            "balls_per_wicket_left": br / np.maximum(wrem, 1.0),
+            "target": np.full_like(rr, target),
+            "is_t20": np.full_like(rr, 1.0 if fmt == "T20" else 0.0),
+        }
+        X = np.column_stack([cols[f] for f in input_features]).astype(np.float32)
+        raw_p = model.predict_proba(X)[:, 1]
+        cal_p = calibrator.predict(raw_p) if calibrator is not None else raw_p
+        p = np.clip(cal_p, 0.01, 0.99)
         out[ti] = np.rint(p.reshape(len(runs), len(balls), WICKETS) * 255).astype(np.uint8)
 
     raw = out.tobytes()

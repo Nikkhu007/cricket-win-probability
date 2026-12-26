@@ -24,6 +24,16 @@ FEATURES = [
     "is_t20",
 ]
 
+# The six core scoreboard features used by the shipped degree-2 logistic model.
+CORE_FEATURES = [
+    "runs_required",
+    "balls_remaining",
+    "wickets_remaining",
+    "required_run_rate",
+    "current_run_rate",
+    "rate_gap",
+]
+
 
 def state_features(match_type, score, wickets, balls_bowled, target, total_balls):
     """Build one feature row from a live scoreboard state."""
