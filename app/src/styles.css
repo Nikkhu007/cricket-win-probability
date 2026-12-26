@@ -58,3 +58,23 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.2px; }
 .tag { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; margin: 14px 0 2px; }
 .tag-proj { color: #fbbf24; }
 .tag-chase { color: #34d399; }
+
+/* fantasy XI */
+.xi { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.pick { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.pick.cap { border-color: #b45309; }
+.pick.vc { border-color: #1d5c46; }
+.pick-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pick-name { font-size: 14px; font-weight: 600; flex: 1 1 auto; }
+.chip { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px; background: #1a2740; color: var(--muted); letter-spacing: 0.04em; }
+.chip-wk { color: #fbbf24; }
+.chip-bat { color: #60a5fa; }
+.chip-ar { color: #34d399; }
+.chip-bowl { color: #f472b6; }
+.chip-c { background: #b45309; color: #fff; }
+.chip-vc { background: #14532d; color: #bbf7d0; }
+.pick-price { font-size: 12px; font-weight: 700; color: var(--muted); }
+.pick-meta { display: flex; gap: 10px; font-size: 11px; color: var(--muted); margin-top: 5px; }
+.pick-proj { color: #93c5fd; }
+.pick-actual { color: #86efac; }
+.pick-why { font-size: 11px; color: #6b7f9c; margin-top: 4px; line-height: 1.35; }

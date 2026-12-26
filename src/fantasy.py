@@ -176,7 +176,27 @@ def index_players(df):
     return out
 
 
-def project_fast(idx, role_base, match_date, players, roles, half_life_days=120, shrink=6.0, window=25):
+def venue_factors(df, min_innings=5, k=8.0):
+    """Per-player, per-venue multiplier on total points, shrunk toward the player's own mean.
+
+    Only venues where the player has at least min_innings innings get a factor.
+    """
+    g = df.groupby("player")["points"]
+    overall = g.mean()
+    out = {}
+    for (player, venue), rows in df.groupby(["player", "venue"]):
+        n = len(rows)
+        if n < min_innings or not venue:
+            continue
+        base = overall.get(player, 0.0)
+        if base <= 0:
+            continue
+        f = (rows["points"].sum() + k * base) / ((n + k) * base)
+        out[(player, venue)] = float(min(max(f, 0.8), 1.25))
+    return out
+
+
+def project_fast(idx, role_base, match_date, players, roles, half_life_days=120, shrink=6.0, window=25, venue=None, vfac=None):
     md = np.datetime64(match_date)
     out = {}
     for player in players:
@@ -198,7 +218,10 @@ def project_fast(idx, role_base, match_date, players, roles, half_life_days=120,
         n_eff = 1.0 / (w ** 2).sum()
         base = role_base.get(role, comp)
         est = (comp * n_eff + base * shrink) / (n_eff + shrink)
-        out[player] = float(est.sum() + 4)
+        val = float(est.sum() + 4)
+        if venue and vfac:
+            val *= vfac.get((player, venue), 1.0)
+        out[player] = val
     return out
 
 
@@ -231,7 +254,10 @@ def project(history, match_date, roles, half_life_days=120, shrink=6.0, window=2
         role = roles.get(player, "BAT")
         base = role_base.loc[role].to_numpy() if role in role_base.index else comp
         est = (comp * n_eff + base * shrink) / (n_eff + shrink)
-        out[player] = float(est.sum() + 4)
+        val = float(est.sum() + 4)
+        if venue and vfac:
+            val *= vfac.get((player, venue), 1.0)
+        out[player] = val
     return out
 
 
@@ -301,7 +327,7 @@ def legal(xi, teams, roles):
     return all(v <= MAX_PER_TEAM for v in per_team.values())
 
 
-def _violations(xi, teams, roles):
+def _violations(xi, teams, roles, prices=None, budget=100.0):
     counts = defaultdict(int)
     per_team = defaultdict(int)
     for p in xi:
@@ -312,10 +338,27 @@ def _violations(xi, teams, roles):
         v += max(0, lo - counts[role]) + max(0, counts[role] - hi)
     v += max(0, len(xi) - XI_SIZE)
     v += sum(max(0, c - MAX_PER_TEAM) for c in per_team.values())
+    if prices:
+        over = sum(prices.get(p, 9.0) for p in xi) - budget
+        if over > 0:
+            v += 1 + int(over * 4)  # a credit overrun is a hard fail, not a nudge
     return v
 
 
-def optimize(proj, teams, roles, tries=60, rng=None, penalty=200.0):
+def price_map(proj, lo=6.5, hi=9.5):
+    """Credit proxy: prices spread over the squad by projected points."""
+    if not proj:
+        return {}
+    vals = sorted(proj.values())
+    n = len(vals)
+    out = {}
+    for p, v in proj.items():
+        rank = sum(1 for x in vals if x <= v) / n
+        out[p] = round(lo + (hi - lo) * rank, 1)
+    return out
+
+
+def optimize(proj, teams, roles, tries=60, rng=None, penalty=200.0, prices=None, budget=100.0):
     """Greedy seed, then single-swap hill climbing on points minus a quota penalty."""
     rng = rng or random.Random(0)
     pool = [p for p in proj if p in teams]
@@ -349,6 +392,8 @@ def optimize(proj, teams, roles, tries=60, rng=None, penalty=200.0):
             role = roles.get(p, "BAT")
             if counts[role] >= ROLE_QUOTAS[role][1] or per_team[teams[p]] >= MAX_PER_TEAM:
                 continue
+            if prices and sum(prices.get(q, 9.0) for q in xi) + prices.get(p, 9.0) > budget:
+                continue
             take(p)
         return xi
 
@@ -357,7 +402,7 @@ def optimize(proj, teams, roles, tries=60, rng=None, penalty=200.0):
         if len(seed_xi) < XI_SIZE:
             break
         xi = seed_xi
-        score = sum(proj[p] for p in xi) - penalty * _violations(xi, teams, roles)
+        score = sum(proj[p] for p in xi) - penalty * _violations(xi, teams, roles, prices, budget)
         improved = True
         while improved:
             improved = False
@@ -366,17 +411,17 @@ def optimize(proj, teams, roles, tries=60, rng=None, penalty=200.0):
                     if cand in xi:
                         continue
                     trial = xi[:i] + [cand] + xi[i + 1 :]
-                    s2 = sum(proj[p] for p in trial) - penalty * _violations(trial, teams, roles)
+                    s2 = sum(proj[p] for p in trial) - penalty * _violations(trial, teams, roles, prices, budget)
                     if s2 > score + 1e-9:
                         xi, score = trial, s2
                         improved = True
-        if _violations(xi, teams, roles) == 0 and score > best_score:
+        if _violations(xi, teams, roles, prices, budget) == 0 and score > best_score:
             best, best_score = xi, score
 
     for _ in range(0):
         order = sorted(pool, key=lambda p: (-proj[p] + rng.uniform(-4, 4),))
         xi = order[:XI_SIZE]
-        score = sum(proj[p] for p in xi) - penalty * _violations(xi, teams, roles)
+        score = sum(proj[p] for p in xi) - penalty * _violations(xi, teams, roles, prices, budget)
         improved = True
         while improved:
             improved = False
@@ -385,11 +430,11 @@ def optimize(proj, teams, roles, tries=60, rng=None, penalty=200.0):
                     if cand in xi:
                         continue
                     trial = xi[:i] + [cand] + xi[i + 1 :]
-                    s2 = sum(proj[p] for p in trial) - penalty * _violations(trial, teams, roles)
+                    s2 = sum(proj[p] for p in trial) - penalty * _violations(trial, teams, roles, prices, budget)
                     if s2 > score + 1e-9:
                         xi, score = trial, s2
                         improved = True
-        if _violations(xi, teams, roles) == 0 and score > best_score:
+        if _violations(xi, teams, roles, prices, budget) == 0 and score > best_score:
             best, best_score = xi, score
     return best
 
@@ -415,6 +460,7 @@ def backtest(df, since, limit=0, seed=7):
         matches = matches.tail(limit)
     idx = index_players(df)
     stats = player_stats(df)
+    vfac = venue_factors(df)
     pre = df[df["date"] < pd.Timestamp(since)]
     role_base = {
         role: group[["bat_pts", "bowl_pts", "field_pts"]].mean().to_numpy()
@@ -451,12 +497,15 @@ def backtest(df, since, limit=0, seed=7):
         if len(actual) < 22:
             skipped["small_squad"] += 1
             continue
-        proj = project_fast(idx, role_base, m["date"], list(actual), roles)
+        venue = str(df.loc[df["match_id"] == m["match_id"], "venue"].iloc[0])
+        proj = project_fast(idx, role_base, m["date"], list(actual), roles, venue=venue, vfac=vfac)
         if len(proj) < 22:
             skipped["thin_history"] += 1
             continue
         mroles = match_roles(list(actual), stats)
+        prices = price_map(proj)
         xi = optimize(proj, teams, mroles, rng=rng, tries=60)
+        xi_budget = optimize(proj, teams, mroles, rng=rng, tries=60, prices=prices, budget=100.0)
         if not xi:
             skipped["no_legal_xi"] += 1
             continue
@@ -465,11 +514,34 @@ def backtest(df, since, limit=0, seed=7):
         if not rnd:
             continue
         oracle = sorted(actual, key=lambda p: -actual[p])[:XI_SIZE]
+        # captaincy: 2x on the highest projected, 1.5x on the next, both inside the XI
+        by_proj = sorted(xi, key=lambda p: -proj[p])
+        capt, vc = by_proj[0], by_proj[1]
+        base = sum(actual[p] for p in xi)
+        base_budget = sum(actual[p] for p in xi_budget) if xi_budget else float("nan")
+        cost_budget = sum(prices.get(p, 9.0) for p in xi_budget) if xi_budget else float("nan")
+        cost_free = sum(prices.get(p, 9.0) for p in xi)
+        xi_c = base + actual[capt] + 0.5 * actual[vc]
+        # a random captain and vice-captain from the same XI, for a fair baseline
+        rnd_c = []
+        for _ in range(20):
+            a, b = rng.sample(xi, 2)
+            rnd_c.append(base + actual[a] + 0.5 * actual[b])
+        oracle_c = base + actual[oracle[0]] + 0.5 * actual[oracle[1]]
         rows.append(
             {
                 "match_id": m["match_id"],
                 "date": m["date"],
-                "xi_points": sum(actual[p] for p in xi),
+                "captain": capt,
+                "vice_captain": vc,
+                "xi_points_c": xi_c,
+                "random_captain_points": float(np.mean(rnd_c)),
+                "oracle_captain_points": oracle_c,
+                "xi_points": base,
+                "xi_budget_points": base_budget,
+                "cost_free": cost_free,
+                "cost_budget": cost_budget,
+                "venue_covered": bool(venue and any((p, venue) in vfac for p in actual)),
                 "random_points": float(np.mean([sum(actual[p] for p in x) for x in rnd])),
                 "oracle_points": sum(actual[p] for p in oracle),
                 "proj_xi": float(sum(proj[p] for p in xi)),
@@ -478,6 +550,7 @@ def backtest(df, since, limit=0, seed=7):
         )
     res = pd.DataFrame(rows)
     res.attrs["skipped"] = skipped
+    res.attrs["venue_cov"] = len({p for p, _ in vfac})
     return res, roles
 
 
@@ -513,6 +586,16 @@ def main():
             "lift_vs_random": float(res["xi_points"].mean() - res["random_points"].mean()),
             "beat_random_rate": float(beat),
             "xi_pct_of_oracle": float(res["xi_points"].mean() / res["oracle_points"].mean()),
+            "captain": {
+                "xi_with_multipliers": float(res["xi_points_c"].mean()),
+                "xi_without_multipliers": float(res["xi_points"].mean()),
+                "random_captain": float(res["random_captain_points"].mean()),
+                "oracle_captain": float(res["oracle_captain_points"].mean()),
+                "gain_vs_no_multiplier": float(res["xi_points_c"].mean() - res["xi_points"].mean()),
+                "gain_vs_random_captain": float(res["xi_points_c"].mean() - res["random_captain_points"].mean()),
+                "share_of_oracle_captain": float(res["xi_points_c"].mean() / res["oracle_captain_points"].mean()),
+                "beat_random_captain_rate": float((res["xi_points_c"] > res["random_captain_points"]).mean()),
+            },
             "by_season": {
                 str(k): {
                     "matches": int(len(g)),
@@ -520,8 +603,22 @@ def main():
                     "random": float(g["random_points"].mean()),
                     "oracle": float(g["oracle_points"].mean()),
                     "beat": float((g["xi_points"] > g["random_points"]).mean()),
+                    "xi_c": float(g["xi_points_c"].mean()),
+                    "random_c": float(g["random_captain_points"].mean()),
                 }
                 for k, g in res.groupby(res["date"].dt.year)
+            },
+            "venue": {
+                "players_with_venue_factor": int(res.attrs.get("venue_cov", 0)),
+                "matches_with_a_venue_factor": float(res["venue_covered"].mean()) if "venue_covered" in res else None,
+                "rule": "5+ innings at the venue, shrunk k=8 toward the player's own mean, clipped to 0.80-1.25",
+            },
+            "credits": {
+                "xi_unconstrained": float(res["xi_points"].mean()),
+                "xi_under_100_credits": float(res["xi_budget_points"].mean()),
+                "mean_cost_unconstrained": float(res["cost_free"].mean()),
+                "mean_cost_constrained": float(res["cost_budget"].mean()),
+                "rule": "price proxy 6.5-9.5 by projection percentile, budget 100",
             },
             "skipped": res.attrs.get("skipped", {}),
             "roles": {k: int(v) for k, v in pd.Series(roles).value_counts().items()},

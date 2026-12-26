@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { loadModels, lookup, lookupProjection, projectedRange } from "./wp.js";
 import { fetchLive } from "./live.js";
+import Fantasy from "./Fantasy.jsx";
 
 const PAR_TARGET = { T20: 160, ODI: 280 };
 
@@ -20,7 +21,9 @@ export default function App() {
   const [detail, setDetail] = useState(null);
   const [live, setLive] = useState(null);
   const [format, setFormat] = useState(QS.get("f") === "ODI" ? "ODI" : "T20");
-  const [tab, setTab] = useState(QS.get("tab") === "set" ? "set" : "match");
+  const [tab, setTab] = useState(
+    ["set", "fantasy"].includes(QS.get("tab")) ? QS.get("tab") : "match"
+  );
   const [matchId, setMatchId] = useState(QS.get("m"));
   const [ball, setBall] = useState(qNum("b", 0));
   const [q, setQ] = useState("");
@@ -188,6 +191,7 @@ export default function App() {
       <div className="tabs">
         <button className={tab === "match" ? "on" : ""} onClick={() => setTab("match")}>Match</button>
         <button className={tab === "set" ? "on" : ""} onClick={() => setTab("set")}>Set state</button>
+        <button className={tab === "fantasy" ? "on" : ""} onClick={() => setTab("fantasy")}>Fantasy XI</button>
       </div>
 
       {tab === "match" && (
@@ -253,6 +257,8 @@ export default function App() {
           )}
         </>
       )}
+
+      {tab === "fantasy" && <Fantasy />}
 
       {tab === "set" && (
         <>

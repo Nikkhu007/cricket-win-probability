@@ -1,41 +1,71 @@
 {
   "matches": 3947,
   "since": "2023-01-01",
-  "xi_mean": 614.8322776792501,
-  "random_mean": 538.4310079385187,
+  "xi_mean": 643.0521915378769,
+  "random_mean": 538.5211920445909,
   "oracle_mean": 882.4388142893337,
-  "lift_vs_random": 76.40126974073132,
-  "beat_random_rate": 0.7810995692931341,
-  "xi_pct_of_oracle": 0.696742105767867,
+  "lift_vs_random": 104.530999493286,
+  "beat_random_rate": 0.8609070179883456,
+  "xi_pct_of_oracle": 0.7287215624754162,
+  "captain": {
+    "xi_with_multipliers": 763.6564479351406,
+    "xi_without_multipliers": 643.0521915378769,
+    "random_captain": 730.6975171015962,
+    "oracle_captain": 866.5350899417278,
+    "gain_vs_no_multiplier": 120.60425639726373,
+    "gain_vs_random_captain": 32.9589308335444,
+    "share_of_oracle_captain": 0.8812758499906731,
+    "beat_random_captain_rate": 0.6754497086394731
+  },
   "by_season": {
     "2023": {
       "matches": 722,
-      "xi": 603.0637119113574,
-      "random": 534.123268698061,
+      "xi": 628.4612188365651,
+      "random": 533.6274238227147,
       "oracle": 875.2506925207756,
-      "beat": 0.7839335180055401
+      "beat": 0.8559556786703602,
+      "xi_c": 745.8386426592798,
+      "random_c": 714.2304709141274
     },
     "2024": {
       "matches": 1059,
-      "xi": 614.4287063267233,
-      "random": 539.5412275731823,
+      "xi": 644.8470254957507,
+      "random": 540.8690084985836,
       "oracle": 883.8866855524079,
-      "beat": 0.7752596789423984
+      "beat": 0.8564683663833805,
+      "xi_c": 763.4773371104816,
+      "random_c": 732.5197355996222
     },
     "2025": {
       "matches": 1033,
-      "xi": 614.757986447241,
-      "random": 534.8744514359471,
+      "xi": 643.2478218780252,
+      "random": 535.1098789932237,
       "oracle": 877.7231364956438,
-      "beat": 0.8034849951597289
+      "beat": 0.872216844143272,
+      "xi_c": 765.0348499515973,
+      "random_c": 731.2652226524687
     },
     "2026": {
       "matches": 1133,
-      "xi": 622.7766990291262,
-      "random": 543.381041482789,
+      "xi": 650.4942630185349,
+      "random": 542.5554810238307,
       "oracle": 889.9655781112092,
-      "beat": 0.764342453662842
+      "beat": 0.8578993821712269,
+      "xi_c": 773.9214474845543,
+      "random_c": 738.9702780229479
     }
+  },
+  "venue": {
+    "players_with_venue_factor": 5329,
+    "matches_with_a_venue_factor": 0.9554091715226755,
+    "rule": "5+ innings at the venue, shrunk k=8 toward the player's own mean, clipped to 0.80-1.25"
+  },
+  "credits": {
+    "xi_unconstrained": 643.0521915378769,
+    "xi_under_100_credits": 643.048644540157,
+    "mean_cost_unconstrained": 96.13126425133012,
+    "mean_cost_constrained": 96.13058018748417,
+    "rule": "price proxy 6.5-9.5 by projection percentile, budget 100"
   },
   "skipped": {
     "thin_history": 0,
