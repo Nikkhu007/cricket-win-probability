@@ -1,0 +1,59 @@
+{
+  "matches": 3947,
+  "since": "2023-01-01",
+  "xi_mean": 614.8322776792501,
+  "random_mean": 538.4310079385187,
+  "oracle_mean": 882.4388142893337,
+  "lift_vs_random": 76.40126974073132,
+  "beat_random_rate": 0.7810995692931341,
+  "xi_pct_of_oracle": 0.696742105767867,
+  "by_season": {
+    "2023": {
+      "matches": 722,
+      "xi": 603.0637119113574,
+      "random": 534.123268698061,
+      "oracle": 875.2506925207756,
+      "beat": 0.7839335180055401
+    },
+    "2024": {
+      "matches": 1059,
+      "xi": 614.4287063267233,
+      "random": 539.5412275731823,
+      "oracle": 883.8866855524079,
+      "beat": 0.7752596789423984
+    },
+    "2025": {
+      "matches": 1033,
+      "xi": 614.757986447241,
+      "random": 534.8744514359471,
+      "oracle": 877.7231364956438,
+      "beat": 0.8034849951597289
+    },
+    "2026": {
+      "matches": 1133,
+      "xi": 622.7766990291262,
+      "random": 543.381041482789,
+      "oracle": 889.9655781112092,
+      "beat": 0.764342453662842
+    }
+  },
+  "skipped": {
+    "thin_history": 0,
+    "no_legal_xi": 0,
+    "small_squad": 69
+  },
+  "roles": {
+    "BOWL": 4417,
+    "BAT": 3434,
+    "WK": 302,
+    "AR": 83
+  },
+  "assumptions": [
+    "Dream11 public T20 card; wicket 30 (some write-ups say 25)",
+    "no lbw/bowled bonus (appears in some summaries, not the current card)",
+    "highest batting milestone only, not cumulative",
+    "XI chosen from the two actual XIs, i.e. after the toss",
+    "credits not modelled: Cricsheet carries no prices, so the 100-credit cap is inactive",
+    "roles inferred from behaviour (stumpings, bowling share, batting position)"
+  ]
+}
