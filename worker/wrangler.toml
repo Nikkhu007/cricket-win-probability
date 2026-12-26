@@ -1,0 +1,10 @@
+name = "cricket-live"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Created with: npx wrangler kv namespace create CRICKET_CACHE
+# Paste the returned id here (it is a namespace id, not a secret).
+[[kv_namespaces]]
+binding = "CRICKET_CACHE"
+id = "PLACEHOLDER"

@@ -36,3 +36,12 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.2px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; margin-top: 16px; }
 .err { color: #f87171; font-size: 14px; }
+
+.live { background: #0f1a2e; border: 1px solid #24406b; border-radius: 14px; padding: 14px; margin: 14px 0 4px; }
+.live-head { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: #f87171; }
+.live-head .dot { width: 7px; height: 7px; border-radius: 50%; background: #f87171; box-shadow: 0 0 8px #f87171; }
+.live-name { font-size: 13px; color: var(--muted); margin: 6px 0 2px; }
+.live-prob { font-size: 44px; font-weight: 700; letter-spacing: -1.5px; line-height: 1; }
+.live-prob span { font-size: 18px; color: var(--muted); margin-left: 2px; }
+.live-state { font-size: 13px; margin: 8px 0 2px; }
+.live-status { font-size: 12px; color: var(--muted); margin-top: 8px; }

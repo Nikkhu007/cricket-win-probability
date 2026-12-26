@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { loadModels, lookup } from "./wp.js";
+import { fetchLive } from "./live.js";
 
 const PAR_TARGET = { T20: 160, ODI: 280 };
 
@@ -8,6 +9,7 @@ export default function App() {
   const [error, setError] = useState(null);
   const [matches, setMatches] = useState([]);
   const [detail, setDetail] = useState(null);
+  const [live, setLive] = useState(null);
   const [format, setFormat] = useState("T20");
   const [tab, setTab] = useState("match");
   const [matchId, setMatchId] = useState(null);
@@ -17,6 +19,10 @@ export default function App() {
   const [balls, setBalls] = useState(60);
   const [wickets, setWickets] = useState(3);
   const [target, setTarget] = useState(PAR_TARGET.T20);
+
+  useEffect(() => {
+    fetchLive().then((r) => setLive(r));
+  }, []);
 
   useEffect(() => {
     loadModels("./")
@@ -81,6 +87,10 @@ export default function App() {
         </div>
       </div>
 
+      {live && live.ok && live.live && live.match && live.match.phase === "chase" && (
+        <LiveCard match={live.match} />
+      )}
+
       <div className="tabs">
         <button className={tab === "match" ? "on" : ""} onClick={() => setTab("match")}>Match</button>
         <button className={tab === "set" ? "on" : ""} onClick={() => setTab("set")}>Set state</button>
@@ -128,6 +138,30 @@ export default function App() {
 }
 
 function Shell({ children }) { return <main className="app">{children}</main>; }
+
+function LiveCard({ match }) {
+  const p = lookup(match.format, {
+    runsRequired: match.runsRequired,
+    ballsRemaining: match.ballsRemaining,
+    wickets: match.wickets,
+    target: match.target,
+  });
+  const pct = p == null ? null : Math.round(p * 1000) / 10;
+  return (
+    <section className="live">
+      <div className="live-head">
+        <span className="dot" /> LIVE · {match.format}
+      </div>
+      <div className="live-name">{match.name}</div>
+      <div className="live-prob">{pct == null ? "—" : pct}<span>%</span></div>
+      <div className="live-state">
+        {match.score}/{match.wickets} after {match.overs} ov · need {match.runsRequired} off {match.ballsRemaining}
+      </div>
+      <div className="bar"><div style={{ width: `${pct ?? 0}%` }} /></div>
+      <div className="live-status">{match.status}</div>
+    </section>
+  );
+}
 
 function Prob({ p }) {
   const pct = p == null ? null : Math.round(p * 1000) / 10;
