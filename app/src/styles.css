@@ -11,7 +11,17 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.2px; }
 .tabs { display: flex; gap: 8px; margin: 16px 0 14px; }
 .tabs button { flex: 1; padding: 9px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
 .tabs button.on { background: var(--card); color: var(--text); border-color: #2f4162; }
-.picker { width: 100%; padding: 11px 12px; border-radius: 10px; background: var(--card); color: var(--text); border: 1px solid var(--line); font-size: 13px; margin-bottom: 18px; }
+.picker { width: 100%; padding: 11px 12px; border-radius: 10px; background: var(--card); color: var(--text); border: 1px solid var(--line); font-size: 13px; margin-bottom: 12px; }
+.search { width: 100%; padding: 10px 12px; border-radius: 10px; background: var(--card); color: var(--text); border: 1px solid var(--line); font-size: 13px; margin-bottom: 8px; }
+.search::placeholder { color: #6b7f9c; }
+.result-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.result { font-size: 12px; font-weight: 600; padding: 5px 9px; border-radius: 999px; border: 1px solid var(--line); }
+.result.win { color: #34d399; border-color: #1d5c46; background: #0d2019; }
+.result.loss { color: #f87171; border-color: #5c2020; background: #200d0d; }
+.link-btn { background: transparent; border: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 999px; cursor: pointer; }
+.link-btn:active { background: var(--card); }
+.ok { color: #34d399; }
+.bad { color: #f87171; }
 .prob { font-size: 62px; font-weight: 700; letter-spacing: -2px; line-height: 1; margin-top: 4px; }
 .prob span { font-size: 22px; font-weight: 500; color: var(--muted); margin-left: 2px; }
 .bar { height: 10px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 12px 0 14px; }

@@ -1,8 +1,17 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { loadModels, lookup, lookupProjection, projectedRange } from "./wp.js";
 import { fetchLive } from "./live.js";
 
 const PAR_TARGET = { T20: 160, ODI: 280 };
+
+// The whole screen is addressable: format, tab, match and ball, or the hand-set
+// state. Opening a copied link cold restores exactly what the sender saw.
+const QS = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+const qNum = (key, fallback) => {
+  const v = Number(QS.get(key));
+  return Number.isFinite(v) && QS.get(key) !== null && QS.get(key) !== "" ? v : fallback;
+};
+const HAS_SET_STATE = ["r", "bl", "w", "t"].some((k) => QS.get(k) !== null);
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -10,27 +19,57 @@ export default function App() {
   const [matches, setMatches] = useState([]);
   const [detail, setDetail] = useState(null);
   const [live, setLive] = useState(null);
-  const [format, setFormat] = useState("T20");
-  const [tab, setTab] = useState("match");
-  const [matchId, setMatchId] = useState(null);
-  const [ball, setBall] = useState(0);
+  const [format, setFormat] = useState(QS.get("f") === "ODI" ? "ODI" : "T20");
+  const [tab, setTab] = useState(QS.get("tab") === "set" ? "set" : "match");
+  const [matchId, setMatchId] = useState(QS.get("m"));
+  const [ball, setBall] = useState(qNum("b", 0));
+  const [q, setQ] = useState("");
+  const [copied, setCopied] = useState("");
 
-  const [runs, setRuns] = useState(60);
-  const [balls, setBalls] = useState(60);
-  const [wickets, setWickets] = useState(3);
-  const [target, setTarget] = useState(PAR_TARGET.T20);
+  const [runs, setRuns] = useState(qNum("r", 60));
+  const [balls, setBalls] = useState(qNum("bl", 60));
+  const [wickets, setWickets] = useState(qNum("w", 3));
+  const [target, setTarget] = useState(qNum("t", QS.get("f") === "ODI" ? PAR_TARGET.ODI : PAR_TARGET.T20));
+
+  const ballFromLink = useRef(QS.get("b") !== null);
+  const firstFormatRun = useRef(true);
 
   useEffect(() => { fetchLive().then((r) => setLive(r)); }, []);
 
   useEffect(() => {
     loadModels("./")
       .then(() => fetch("./data/matches/index.json").then((r) => r.json()))
-      .then((ms) => { setMatches(ms); setReady(true); })
+      .then((ms) => {
+        setMatches(ms);
+        setReady(true);
+        const linked = QS.get("m");
+        if (linked) {
+          const hit = ms.find((m) => m.id === linked);
+          if (hit) { setFormat(hit.format); setMatchId(hit.id); }
+        }
+      })
       .catch((e) => setError(e.message));
   }, []);
 
   const pool = useMemo(() => matches.filter((m) => m.format === format), [matches, format]);
   const selected = useMemo(() => pool.find((m) => m.id === matchId) || pool[0] || null, [pool, matchId]);
+
+  // Picker list: search-filtered, grouped by series, and always keeping the
+  // current selection visible so the select never goes blank.
+  const groups = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    const hit = (m) =>
+      !s || `${m.team} ${m.competition || ""} ${m.date} ${m.target}`.toLowerCase().includes(s);
+    let list = pool.filter(hit);
+    if (selected && !list.some((m) => m.id === selected.id)) list = [selected, ...list];
+    const by = new Map();
+    for (const m of list) {
+      const k = m.competition || m.format;
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(m);
+    }
+    return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [pool, q, selected]);
 
   useEffect(() => {
     if (!selected) return;
@@ -39,17 +78,69 @@ export default function App() {
       .then((r) => r.json())
       .then((m) => {
         if (!alive) return;
+        const last = m.firstInnings.score.length + m.chase.score.length - 1;
         setDetail(m);
-        setBall(m.firstInnings.score.length + m.chase.score.length - 1);
+        if (ballFromLink.current) {
+          setBall((b) => Math.min(Math.max(b, 0), last));
+          ballFromLink.current = false;
+        } else {
+          setBall(last);
+        }
       })
       .catch((e) => setError(e.message));
     return () => { alive = false; };
   }, [selected?.id, format]);
 
   useEffect(() => {
+    if (firstFormatRun.current) {
+      firstFormatRun.current = false;
+      if (HAS_SET_STATE) return;
+    }
     if (format === "T20") { setTarget(PAR_TARGET.T20); setBalls((b) => Math.min(b, 120)); }
     else { setTarget(PAR_TARGET.ODI); setBalls((b) => Math.min(b, 300)); }
   }, [format]);
+
+  // Keep the address bar in step with what is on screen, without adding history.
+  useEffect(() => {
+    if (!ready || typeof window === "undefined") return;
+    const p = new URLSearchParams();
+    p.set("f", format);
+    p.set("tab", tab);
+    if (tab === "match" && detail) {
+      p.set("m", detail.id);
+      p.set("b", String(ball));
+    } else if (tab === "set") {
+      p.set("r", String(runs));
+      p.set("bl", String(balls));
+      p.set("w", String(wickets));
+      p.set("t", String(target));
+    }
+    const next = `${window.location.pathname}?${p.toString()}`;
+    if (next !== window.location.pathname + window.location.search) {
+      window.history.replaceState(null, "", next);
+    }
+  }, [ready, format, tab, detail?.id, ball, runs, balls, wickets, target]);
+
+  async function copyLink() {
+    const url = window.location.href;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied("Link copied");
+    } catch {
+      try {
+        const t = document.createElement("textarea");
+        t.value = url;
+        document.body.appendChild(t);
+        t.select();
+        document.execCommand("copy");
+        document.body.removeChild(t);
+        setCopied("Link copied");
+      } catch {
+        setCopied("Copy failed");
+      }
+    }
+    setTimeout(() => setCopied(""), 1800);
+  }
 
   if (error) return <Shell><p className="err">Could not load: {error}</p></Shell>;
   if (!ready || !selected) return <Shell><p className="muted">Loading model…</p></Shell>;
@@ -101,13 +192,29 @@ export default function App() {
 
       {tab === "match" && (
         <>
+          <input
+            className="search"
+            type="search"
+            placeholder="Search team, series or date"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
           <select className="picker" value={match.id} onChange={(e) => setMatchId(e.target.value)}>
-            {pool.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.date} · {m.team} chase {m.target} · {m.competition || m.format}
-              </option>
+            {groups.map(([comp, ms]) => (
+              <optgroup key={comp} label={comp}>
+                {ms.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.date} · {m.team} chase {m.target}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
+
+          <div className="result-row">
+            <span className={`result ${match.won ? "win" : "loss"}`}>{resultLabel(match)}</span>
+            <button className="link-btn" onClick={copyLink}>{copied || "Copy link"}</button>
+          </div>
 
           <div className={`tag ${inFirst ? "tag-proj" : "tag-chase"}`}>
             {inFirst ? "PROJECTION · batting side wins" : "CHASE · chasing side wins"}
@@ -135,9 +242,15 @@ export default function App() {
           </Section>
           <p className="muted small">
             {inFirst
-              ? `Final total was ${match.firstInnings.finalTotal} · target ${match.target}`
-              : `Chase result: ${match.won ? "won" : "lost"} · target ${match.target}`}
+              ? `Final total was ${match.firstInnings.finalTotal} · target ${match.target} · ${resultLabel(match).toLowerCase()}`
+              : `Target ${match.target} · ${resultLabel(match).toLowerCase()}`}
           </p>
+          {!inFirst && i === n2 - 1 && p != null && (
+            <p className="muted small">
+              Model at the last ball: {Math.round(p * 100)}% to the chasing side · they {match.won ? "won" : "lost"} ·{" "}
+              <b className={(p >= 0.5) === match.won ? "ok" : "bad"}>{(p >= 0.5) === match.won ? "right" : "wrong"}</b>
+            </p>
+          )}
         </>
       )}
 
@@ -262,6 +375,20 @@ function Curve({ values, index }) {
 }
 
 function oversLabel(ballsBowled) { return `${Math.floor(ballsBowled / 6)}.${ballsBowled % 6}`; }
+
+// How the chase ended, in cricket's own words, for the selected match.
+function resultLabel(m) {
+  const cs = m.chase.score;
+  const cw = m.chase.wickets;
+  const fin = cs[cs.length - 1];
+  const fw = cw[cw.length - 1];
+  if (m.won) {
+    const left = 10 - fw;
+    return left > 0 ? `Won by ${left} wicket${left === 1 ? "" : "s"}` : "Won";
+  }
+  const margin = Math.max(m.target - 1 - fin, 1);
+  return `Lost by ${margin} run${margin === 1 ? "" : "s"}`;
+}
 
 function oversStrip(phase, idx) {
   const rows = [];
