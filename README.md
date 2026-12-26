@@ -53,6 +53,32 @@ Full numbers, per-phase breakdowns and the full reliability table:
 [`reports/calibration_t20_test.csv`](reports/calibration_t20_test.csv),
 [`reports/calibration_odi_test.csv`](reports/calibration_odi_test.csv).
 
+## Innings 1 (projection, not a win probability)
+
+Before the chase starts there is no target to chase, so the first innings is
+modelled differently: per-ball outcome distributions give a distribution over
+the final total, and the chase model is run over that distribution to get the
+batting side's win probability. Same splits by match, same 2023+ test window.
+
+| Format | Test matches | Test balls | Accuracy | Log loss | Brier | AUC | ECE |
+|---|---|---|---|---|---|---|---|
+| T20 | 3,687 | 460,999 | **0.657** | **0.617** | **0.214** | **0.720** | **0.020** |
+| ODI |   686 | 199,744 | **0.644** | **0.625** | **0.218** | **0.704** | **0.028** |
+
+**This is clearly weaker than the chase model** (0.657 against 0.829 for T20)
+and it stays weaker late: 0.611 / 0.693 / 0.699 by third of the innings, against
+0.761 / 0.853 / 0.907 for the chase. That is expected - in the first innings the
+result is mostly not decided yet - but it means the first-innings number should
+be shown as a projection with a range, not as a confident win probability.
+
+The app does that: the percentage is labelled PROJECTION and sits next to a
+20th-80th percentile band of the projected final total. The band is widened by
+a factor fitted on the 2021-2022 calibration window (1.10 for both formats) and
+covers 56.1% (T20) / 55.7% (ODI) of outcomes on the test window against a
+nominal 60%.
+
+Full numbers: [`reports/first_innings_metrics.json`](reports/first_innings_metrics.json).
+
 ## API
 
 ```bash
@@ -118,6 +144,20 @@ cd app && npm install && npm run build   # builds app/dist
 
 Deploy is a direct upload of `app/dist` to Cloudflare Pages (no build step on
 their side).
+
+### Live scores (Cloudflare Worker)
+
+`worker/` holds a Worker that holds a cricketdata.org API key as a secret and
+serves the current match state to the app, so the key never reaches the browser
+or the repo. It polls only India matches, with adaptive intervals - 600 s in the
+first innings, 180 s through the middle, 60 s in the death overs, paused once a
+match ends - and caches every response, so a page load does not spend a call.
+Quota is 100 calls a day; a T20 costs about 59. On quota exhaustion it returns
+cached data or nothing and the app falls back to replay mode.
+
+```bash
+cd worker && npx wrangler secret put CRICKET_API_KEY   # then: npx wrangler deploy
+```
 
 ## Database (Supabase Postgres)
 
