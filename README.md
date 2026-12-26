@@ -213,20 +213,22 @@ win.
 
 1. `src/ingest.py` downloads the Cricsheet zips and builds one row per delivery
    of the chase: state before the ball plus the match result.
-2. `src/features.py` turns a state into six features: runs required, balls
-   remaining, wickets remaining, required run rate, current run rate, and the
-   gap between the two.
+2. `src/features.py` defines 14 scoreboard-derived features; the shipped
+   degree-2 logistic model uses the six core scoreboard features (`runs_required`,
+   `balls_remaining`, `wickets_remaining`, `required_run_rate`,
+   `current_run_rate`, `rate_gap`), while `logistic_linear` and `hist_gbm` use
+   all 14. The API and lookup exporter read `bundle["input_features"]` directly.
 3. `src/train.py` trains per format and compares: logistic regression, logistic
-   with all degree-2 interactions of the six features (C = 0.1/0.5/2) and a
+   with all degree-2 interactions of the six core features (C = 0.1/0.5/2) and a
    gradient-boosted tree model. The winner is chosen on the calibration window,
-   then isotonic-calibrated on that same window (kept only when it improves
-   calibration-window log loss).
+   then compared with raw, Platt (sigmoid), and isotonic calibration on that
+   window (keeping whichever achieves the lowest log loss).
 4. `api/main.py` loads the artifacts and serves predictions.
 
 Trees lost to the smooth logistic models on every test window: a chase is close
 to a monotone function of resources, and trees cannot extrapolate the tails.
-The shipped model is a degree-2 logistic in the six features - small, fast, and
-explainable (see `models/model_card.md`).
+The shipped model is a degree-2 logistic in the six core features - small, fast,
+and explainable (see `models/model_card.md`).
 
 ## Run it
 
@@ -235,7 +237,7 @@ pip install -r requirements.txt
 python src/ingest.py          # downloads ~55 MB, builds data/processed/chase_states.parquet
 python src/train.py           # ~40s, writes models/wp_t20.joblib and models/wp_odi.joblib
 uvicorn api.main:app --port 8000
-pytest                        # 10 tests
+pytest                        # API, validation, and feature-parity tests
 ```
 
 Docker: `docker build -t cricket-wp . && docker run -p 8000:8000 cricket-wp`
@@ -249,11 +251,14 @@ environment; `.env.example` shows the shape. Nothing sensitive is committed.
 
 ```
 api/            FastAPI app + slider demo page
-src/            ingest, features, train
-models/         trained artifacts (wp_t20.joblib, wp_odi.joblib) + model card
+app/            React + Vite PWA running lookup tables in the browser
+worker/         Cloudflare Worker for live scores + call track record
+src/            ingest, features, train, fantasy, database loader
+tools/          browser lookup table, match replay, and fantasy exporters
+models/         trained artifacts (wp_*.joblib, first_innings_*.npz) + model card
 db/             Postgres schema for Supabase
-reports/        metrics.json, calibration tables
-tests/          API and feature-parity tests
+reports/        metrics.json, calibration tables, fantasy backtest
+tests/          API, validation, and feature-parity tests
 ```
 
 ## Limitations
@@ -267,9 +272,11 @@ tests/          API and feature-parity tests
 
 ## Next
 
-- Live feed adapter (Cricbuzz/ESPN or a websocket score API) feeding `/predict`.
-- Momentum and pressure indices on top of the same state.
-- Fantasy XI optimiser, then auto highlights.
+- Match-context features (team Elo ratings, venue par score, men's/women's flag)
+  to sharpen the 30-70% close-state band.
+- Auto highlights / key-moment clips.
+- Re-evaluate ODI/T20 calibration with the Platt vs. isotonic vs. raw selector
+  on the latest Cricsheet data.
 
 ## Licence
 

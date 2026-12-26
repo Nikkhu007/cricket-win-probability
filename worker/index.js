@@ -191,12 +191,15 @@ async function saveCall(env, call) {
 function winnerFrom(m) {
   if (m.matchWinner) return String(m.matchWinner);
   const status = String(m.status || "");
+  if (/no result|abandoned|drawn|tied/i.test(status)) return null;
+  if (!/\b(won|wins)\b/i.test(status)) return undefined;
   const teams = m.teams || [];
   for (const t of teams) {
-    if (status.toLowerCase().startsWith(String(t).toLowerCase())) return t;
-    if (new RegExp(`\\b${String(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(status)) return t;
+    const name = String(t).trim();
+    if (!name) continue;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`^${escaped}\\b.*\\b(won|wins)\\b`, "i").test(status)) return t;
   }
-  if (/no result|abandoned|drawn|tied/i.test(status)) return null;
   return undefined; // unknown, leave it pending
 }
 
@@ -221,11 +224,26 @@ async function resolveOne(env, match, entry) {
   return true;
 }
 
-async function resolvePending(env, budget = 1) {
+const RESOLVE_COOLDOWN_MS = 10 * 60 * 1000; // 10 min between /record upstream checks
+const RESOLVE_TS_KEY = "record:lastResolveAt";
+
+async function resolvePending(env, { force = false } = {}) {
   const pending = await readPending(env);
   if (!pending.length) return { checked: 0, resolved: 0 };
+  const now = Date.now();
+  if (!force) {
+    const last = Number(await env.CRICKET_CACHE.get(RESOLVE_TS_KEY)) || 0;
+    if (now - last < RESOLVE_COOLDOWN_MS) {
+      return { checked: 0, resolved: 0, skipped: "cooldown" };
+    }
+  }
   const q = await quota(env);
   if (q.hits >= SAFE_LIMIT) return { checked: 0, resolved: 0, quotaExhausted: true };
+  try {
+    await env.CRICKET_CACHE.put(RESOLVE_TS_KEY, String(now), { expirationTtl: 3600 });
+  } catch {
+    /* best effort */
+  }
   let payload;
   try {
     const res = await fetch(`${UPSTREAM}?apikey=${env.CRICKET_API_KEY}&offset=0`, {
@@ -302,7 +320,7 @@ async function rememberResolved(env, entry) {
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(resolvePending(env));
+    ctx.waitUntil(resolvePending(env, { force: true }));
   },
 
   async fetch(request, env) {
@@ -321,11 +339,28 @@ export default {
       } catch {
         return json({ error: "bad json" }, cors, 400);
       }
-      if (!body || !body.matchId || typeof body.prob !== "number") {
-        return json({ error: "matchId and prob required" }, cors, 400);
+      const matchId = typeof body?.matchId === "string" ? body.matchId.trim() : "";
+      const prob = body?.prob;
+      if (
+        !matchId ||
+        matchId.length > 100 ||
+        !/^[a-zA-Z0-9_-]+$/.test(matchId) ||
+        typeof prob !== "number" ||
+        !Number.isFinite(prob) ||
+        prob < 0 ||
+        prob > 1
+      ) {
+        return json({ error: "valid matchId and prob in [0, 1] required" }, cors, 400);
       }
-      const entry = await saveCall(env, body);
-      return json({ saved: !!entry, matchId: body.matchId, samples: entry ? entry.samples : 0 }, noStore);
+      // Only accept calls for the currently cached live match or an already-pending match
+      const cached = await readCache(env, "live");
+      const liveId = cached?.data?.match?.id;
+      const pending = await readPending(env);
+      if (matchId !== liveId && !pending.includes(matchId)) {
+        return json({ error: "matchId is not currently live" }, noStore, 403);
+      }
+      const entry = await saveCall(env, { ...body, matchId, prob });
+      return json({ saved: !!entry, matchId, samples: entry ? entry.samples : 0 }, noStore);
     }
 
     if (url.pathname === "/record") {
