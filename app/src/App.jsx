@@ -479,10 +479,14 @@ function oversToBalls(o) {
 
 function Prob({ p }) {
   const pct = p == null ? null : Math.round(p * 1000) / 10;
+  const opp = pct == null ? null : Math.round((100 - pct) * 10) / 10;
   return (
     <>
       <div className="prob">{pct == null ? "—" : pct}<span>%</span></div>
-      <div className="bar"><div style={{ width: `${pct ?? 0}%` }} /></div>
+      <div className="bar" role="img" aria-label={pct == null ? "Win probability" : `Win ${pct}%, defend ${opp}%`}>
+        <div style={{ width: `${pct ?? 0}%` }}>{pct != null && pct >= 18 ? `${pct}%` : ""}</div>
+        {opp != null && opp >= 18 && <span className="bar-opp">{opp}%</span>}
+      </div>
     </>
   );
 }
@@ -517,14 +521,18 @@ function Momentum({ rows }) {
 
 function Curve({ values, index }) {
   const w = 300, h = 90;
-  const pts = values.map((v, k) => `${(k / Math.max(values.length - 1, 1)) * w},${(1 - v) * h}`).join(" ");
-  const mx = (index / Math.max(values.length - 1, 1)) * w;
+  const lastX = Math.max(values.length - 1, 1);
+  const pts = values.map((v, k) => `${(k / lastX) * w},${(1 - v) * h}`).join(" ");
+  const area = `0,${h} ${pts} ${w},${h}`;
+  const mx = (index / lastX) * w;
   const my = (1 - (values[index] ?? 0)) * h;
   return (
     <svg className="curve" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
-      <polyline points={pts} fill="none" stroke="#3b82f6" strokeWidth="2" />
-      <line x1={mx} y1="0" x2={mx} y2={h} stroke="#64748b" strokeWidth="1" strokeDasharray="3 3" />
-      <circle cx={mx} cy={my} r="3.5" fill="#22c55e" />
+      <line x1="0" y1={h / 2} x2={w} y2={h / 2} stroke="var(--line-strong)" strokeWidth="1" strokeDasharray="3 3" />
+      <polygon points={area} fill="var(--accent)" opacity="0.09" />
+      <polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth="2.2" strokeLinejoin="round" />
+      <line x1={mx} y1="0" x2={mx} y2={h} stroke="var(--subtle)" strokeWidth="1" strokeDasharray="2 3" />
+      <circle cx={mx} cy={my} r="4" fill="var(--accent)" stroke="var(--card)" strokeWidth="1.5" />
     </svg>
   );
 }
