@@ -10,7 +10,7 @@
 //     with quotaExhausted: true, so the app keeps working (fail soft).
 
 const UPSTREAM = "https://api.cricapi.com/v1/currentMatches";
-const TTL_LIVE = 120;
+const TTL_LIVE = 180;
 const TTL_IDLE = 1800;
 const SAFE_LIMIT = 90;
 const ALLOWED_ORIGINS = [
