@@ -18,6 +18,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator
 
+from api import db
+
 MODELS_DIR = Path(os.environ.get("MODELS_DIR", Path(__file__).resolve().parent.parent / "models"))
 
 # Must match CORE_FEATURES in ../src/features.py, in this order.
@@ -165,6 +167,51 @@ def predict_batch(states: list[MatchState]):
     if len(states) > 500:
         raise HTTPException(400, "at most 500 states per request")
     return [predict(s) for s in states]
+
+
+def _require_db():
+    if not db.available():
+        raise HTTPException(503, "database not configured: set DATABASE_URL")
+
+
+@app.get("/matches")
+def matches(format: Literal["T20", "ODI"] | None = None, limit: int = 20):
+    """Recent matches from Postgres (Supabase)."""
+    _require_db()
+    if limit < 1 or limit > 200:
+        raise HTTPException(400, "limit must be between 1 and 200")
+    return {"matches": db.list_matches(format, limit)}
+
+
+@app.get("/matches/{match_key}")
+def match(match_key: str):
+    _require_db()
+    row = db.get_match(match_key)
+    if row is None:
+        raise HTTPException(404, f"no match {match_key}")
+    return row
+
+
+@app.get("/matches/{match_key}/states")
+def match_states(match_key: str, limit: int = 500):
+    """The ball-by-ball chase states for one match."""
+    _require_db()
+    return {"match_key": match_key, "states": db.chase_states(match_key, limit)}
+
+
+@app.get("/matches/{match_key}/predict")
+def match_predict(match_key: str, seq: int):
+    """Win probability for a stored delivery: the database row feeds the model."""
+    _require_db()
+    row = db.state_at(match_key, seq)
+    if row is None:
+        raise HTTPException(404, f"no state {seq} for match {match_key}")
+    balls_bowled = row["total_balls"] - row["balls_remaining"]
+    state = MatchState(
+        format=row["match_type"], innings=2, score=row["score"], wickets=row["wickets"],
+        overs=balls_bowled // 6 + (balls_bowled % 6) / 10, target=row["target"])
+    return {"match_key": match_key, "seq": seq, "chasing_team": row["chasing_team"],
+            **predict(state).model_dump()}
 
 
 @app.get("/", response_class=HTMLResponse)

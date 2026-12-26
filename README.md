@@ -92,6 +92,37 @@ Interactive docs at `/docs`.
 Output is clipped to 0.01-0.99: a live app should never show 100% while a ball
 is still to be bowled.
 
+## Database (Supabase Postgres)
+
+The model artifact stays a local file; the historical ball-by-ball data lives in
+Postgres so the app can read matches and states without touching the parquet.
+
+```
+db/schema.sql          tables: matches, deliveries, view chase_states
+src/load_supabase.py   loads data/processed/chase_states.parquet into Postgres
+api/db.py              queries used by the API
+```
+
+```bash
+export DATABASE_URL="postgresql://postgres:PASSWORD@db.<project-ref>.supabase.co:5432/postgres"
+psql "$DATABASE_URL" -f db/schema.sql
+python src/load_supabase.py        # ~1.5M deliveries, COPY in 200k batches
+```
+
+Endpoints backed by the database (503 with a clear message when `DATABASE_URL`
+is unset):
+
+| Endpoint | Returns |
+|---|---|
+| `GET /matches?format=T20&limit=20` | recent matches |
+| `GET /matches/{match_key}` | one match, with the chase outcome |
+| `GET /matches/{match_key}/states?limit=500` | ball-by-ball chase states |
+| `GET /matches/{match_key}/predict?seq=42` | the stored state plus its win probability |
+
+The connection string is read from the environment. Nothing is committed: no
+keys, no `.env`, no service-role tokens. Use the direct Postgres connection
+string (Project settings -> Database); the anon key cannot write these tables.
+
 ## Data
 
 [Cricsheet](https://cricsheet.org) publishes ball-by-ball JSON for men's and
@@ -137,7 +168,7 @@ pip install -r requirements.txt
 python src/ingest.py          # downloads ~55 MB, builds data/processed/chase_states.parquet
 python src/train.py           # ~40s, writes models/wp_t20.joblib and models/wp_odi.joblib
 uvicorn api.main:app --port 8000
-pytest                        # 9 tests
+pytest                        # 10 tests
 ```
 
 Docker: `docker build -t cricket-wp . && docker run -p 8000:8000 cricket-wp`
@@ -153,6 +184,7 @@ environment; `.env.example` shows the shape. Nothing sensitive is committed.
 api/            FastAPI app + slider demo page
 src/            ingest, features, train
 models/         trained artifacts (wp_t20.joblib, wp_odi.joblib) + model card
+db/             Postgres schema for Supabase
 reports/        metrics.json, calibration tables
 tests/          API and feature-parity tests
 ```
