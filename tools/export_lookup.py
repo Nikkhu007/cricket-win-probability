@@ -18,6 +18,7 @@ Layout: index = (((t_idx * n_runs) + r_idx) * n_balls + (balls_remaining-1)) * 1
 """
 import gzip
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import joblib
@@ -72,5 +73,9 @@ def build(fmt, cfg):
 
 if __name__ == "__main__":
     metas = [build(fmt, cfg) for fmt, cfg in FORMATS.items()]
-    (OUT / "manifest.json").write_text(json.dumps({"tables": metas}, indent=2))
+    mpath = OUT / "manifest.json"
+    manifest = json.loads(mpath.read_text()) if mpath.exists() else {}
+    manifest["tables"] = metas
+    manifest["build"] = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    mpath.write_text(json.dumps(manifest, indent=2))
     print("total gz bytes:", sum(m["gz_bytes"] for m in metas))

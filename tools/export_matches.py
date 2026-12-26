@@ -20,6 +20,8 @@ df = pd.read_parquet(ROOT / "data" / "processed" / "chase_states.parquet",
                      columns=["match_key", "match_type", "date", "chasing_team", "target",
                               "total_balls", "competition", "ball", "score", "wickets",
                               "runs_required", "balls_remaining", "won"])
+fi = pd.concat([pd.read_parquet(f) for f in sorted((ROOT / "data" / "processed").glob("first_innings_*.parquet"))],
+               ignore_index=True)[["match_key", "ball", "score", "wickets", "balls_remaining", "final_total"]]
 df["date"] = pd.to_datetime(df["date"])
 
 OUT.mkdir(parents=True, exist_ok=True)
@@ -36,14 +38,23 @@ for fmt in ("T20", "ODI"):
         rows = sub[sub["match_key"] == m["match_key"]].drop_duplicates("ball").sort_values("ball")
         if len(rows) < 30:
             continue
+        first = fi[fi["match_key"] == m["match_key"]].drop_duplicates("ball").sort_values("ball")
         match = {
             "id": m["match_key"], "format": fmt, "date": str(m["date"].date()),
             "team": m["chasing_team"], "competition": (m["competition"] or "")[:48],
             "target": int(m["target"]), "totalBalls": int(m["total_balls"]),
             "won": bool(m["won"]),
-            "score": rows["score"].astype(int).tolist(),
-            "wickets": rows["wickets"].astype(int).tolist(),
-            "ballsRemaining": rows["balls_remaining"].astype(int).tolist(),
+            "firstInnings": {
+                "score": first["score"].astype(int).tolist(),
+                "wickets": first["wickets"].astype(int).tolist(),
+                "ballsRemaining": first["balls_remaining"].astype(int).tolist(),
+                "finalTotal": int(first["final_total"].iloc[0]) if len(first) else None,
+            },
+            "chase": {
+                "score": rows["score"].astype(int).tolist(),
+                "wickets": rows["wickets"].astype(int).tolist(),
+                "ballsRemaining": rows["balls_remaining"].astype(int).tolist(),
+            },
         }
         (OUT / f"{m['match_key']}.json").write_text(json.dumps(match, separators=(",", ":")))
         index.append({k: match[k] for k in ("id", "format", "date", "team", "target", "competition", "won")})

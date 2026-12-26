@@ -16,16 +16,56 @@ async function inflate(url) {
 
 export async function loadModels(base = "./") {
   if (cache.manifest) return cache;
-  const manifest = await fetch(`${base}data/manifest.json`).then((r) => r.json());
+  const manifest = await fetch(`${base}data/manifest.json`, { cache: "no-store" }).then((r) => r.json());
+  const v = manifest.build ? `?v=${manifest.build}` : "";
   cache.manifest = manifest;
   cache.tables = {};
+  cache.innings1 = {};
   await Promise.all(
     manifest.tables.map(async (t) => {
-      const bytes = await inflate(`${base}data/wp_${t.format.toLowerCase()}.bin.gz`);
+      const fmt = t.format.toLowerCase();
+      const [bytes, i1, range] = await Promise.all([
+        inflate(`${base}data/wp_${fmt}.bin.gz${v}`),
+        inflate(`${base}data/innings1_${fmt}.bin.gz${v}`),
+        inflate(`${base}data/innings1_range_${fmt}.bin.gz${v}`),
+      ]);
       cache.tables[t.format] = { ...t, bytes, nR: Math.floor(t.max_runs / t.run_step) + 1 };
+      cache.innings1[t.format] = { bytes: i1, range, meta: (manifest.innings1 || {})[t.format] || {} };
     })
   );
   return cache;
+}
+
+// --- first innings: projection + likely final-total band -------------------
+
+const PAR_RR = { T20: 8.0, ODI: 5.5 };
+
+export function rrBin(format, score, ballsRemaining, totalBalls) {
+  const bowled = Math.max(totalBalls - ballsRemaining, 1);
+  const ratio = (score * 6) / bowled / PAR_RR[format];
+  return ratio < 0.85 ? 0 : ratio <= 1.15 ? 1 : 2;
+}
+
+export function lookupProjection(format, { score, wickets, ballsRemaining }) {
+  const i1 = cache.innings1?.[format];
+  if (!i1 || !i1.meta || !i1.meta.balls) return null;
+  const scoreIdx = Math.min(Math.max(Math.round(score / i1.meta.score_step), 0),
+                            Math.floor(i1.meta.max_score / i1.meta.score_step));
+  const wk = Math.min(Math.max(Math.round(wickets), 0), 9);
+  const b = Math.min(Math.max(Math.round(ballsRemaining), 1), i1.meta.balls);
+  const idx = (scoreIdx * 10 + wk) * i1.meta.balls + (b - 1);
+  return i1.bytes[idx] / 255;
+}
+
+export function projectedRange(format, { score, wickets, ballsRemaining }) {
+  const i1 = cache.innings1?.[format];
+  if (!i1 || !i1.meta || !i1.meta.balls) return null;
+  const wk = Math.min(Math.max(Math.round(wickets), 0), 9);
+  const b = Math.min(Math.max(Math.round(ballsRemaining), 1), i1.meta.balls);
+  const bin = rrBin(format, score, ballsRemaining, i1.meta.balls);
+  const idx = ((bin * 10 + wk) * i1.meta.balls + (b - 1)) * 2;
+  const view = new Int16Array(i1.range.buffer, i1.range.byteOffset, i1.range.byteLength / 2);
+  return [score + view[idx], score + view[idx + 1]];
 }
 
 export function lookup(format, { runsRequired, ballsRemaining, wickets, target }) {
