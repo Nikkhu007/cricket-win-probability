@@ -14,3 +14,9 @@ id = "d80dee00c0154ffa88edc09729a9a0fe"
 # without an API call when nothing is pending, so this stays cheap.
 [triggers]
 crons = ["7 */2 * * *"]
+
+# Staging worker (deploy with: npx wrangler deploy --env staging)
+# Set its own KV namespace id and CRICKET_API_KEY secret before deploying.
+[env.staging]
+name = "cricket-live-staging"
+workers_dev = true

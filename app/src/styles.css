@@ -1,9 +1,12 @@
 :root { color-scheme: dark; --bg:#0b1220; --card:#111a2c; --line:#1f2c44; --text:#e6edf7; --muted:#8fa3c0; }
+:root[data-theme="light"] { color-scheme: light; --bg:#f4f7fb; --card:#ffffff; --line:#d5dfed; --text:#0f172a; --muted:#4b5d78; }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
 .app { max-width: 520px; margin: 0 auto; padding: 20px 16px 40px; padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
 .row-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.head-actions { display: flex; align-items: center; gap: 8px; }
+.icon-btn { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; font-size: 13px; cursor: pointer; line-height: 1; }
 h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.2px; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
 .seg button { background: transparent; color: var(--muted); border: 0; padding: 7px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -146,3 +149,26 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.2px; }
   .skel, .tab-panel { animation: none; }
   .bar div, .tabs button, .seg button, .link-btn { transition: none; }
 }
+
+/* toast notifications */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid #2f4162;
+  padding: 9px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  z-index: 50;
+}
+.toast-ok { border-color: #1d5c46; color: #34d399; }
+.toast-err { border-color: #5c2020; color: #f87171; }
+
+/* inline form validation hints */
+.field-hint { font-size: 12px; color: #fbbf24; margin: 6px 0 0; }
+.set-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }

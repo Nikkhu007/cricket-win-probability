@@ -3,13 +3,14 @@ import { loadModels, lookup, lookupProjection, projectedRange } from "./wp.js";
 import { fetchLive, postCall } from "./live.js";
 import { useDebouncedValue } from "./useDebouncedValue.js";
 import { CardSkeleton } from "./Skeleton.jsx";
+import { Toast } from "./Toast.jsx";
+import { FLAGS } from "./flags.js";
 
 const Fantasy = lazy(() => import("./Fantasy.jsx"));
 const Record = lazy(() => import("./Record.jsx"));
 
 const PAR_TARGET = { T20: 160, ODI: 280 };
-// The record tab needs the Worker's /record endpoint; flip this when it deploys.
-const RECORD_LIVE = true;
+const RECORD_LIVE = FLAGS.RECORD_LIVE;
 
 // The whole screen is addressable: format, tab, match and ball, or the hand-set
 // state. Opening a copied link cold restores exactly what the sender saw.
@@ -28,7 +29,9 @@ export default function App() {
   const [live, setLive] = useState(null);
   const [format, setFormat] = useState(QS.get("f") === "ODI" ? "ODI" : "T20");
   const [tab, setTab] = useState(
-    ["set", "fantasy", "record"].includes(QS.get("tab")) && (QS.get("tab") !== "record" || RECORD_LIVE)
+    ["set", "fantasy", "record"].includes(QS.get("tab")) &&
+      (QS.get("tab") !== "record" || RECORD_LIVE) &&
+      (QS.get("tab") !== "fantasy" || FLAGS.FANTASY_LIVE)
       ? QS.get("tab")
       : "match"
   );
@@ -36,6 +39,11 @@ export default function App() {
   const [ball, setBall] = useState(qNum("b", 0));
   const [q, setQ] = useState("");
   const [copied, setCopied] = useState("");
+  const [toast, setToast] = useState(null);
+  const [theme, setTheme] = useState(() => {
+    try { return localStorage.getItem("wp-theme") || "dark"; } catch { return "dark"; }
+  });
+  const [prevHandState, setPrevHandState] = useState(null);
 
   const [runs, setRuns] = useState(qNum("r", 60));
   const [balls, setBalls] = useState(qNum("bl", 60));
@@ -43,6 +51,16 @@ export default function App() {
   const [target, setTarget] = useState(qNum("t", QS.get("f") === "ODI" ? PAR_TARGET.ODI : PAR_TARGET.T20));
 
   const ballFromLink = useRef(QS.get("b") !== null);
+  const toastTimer = useRef(null);
+  const showToast = (message, tone = "info") => {
+    setToast({ message, tone });
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2200);
+  };
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try { localStorage.setItem("wp-theme", theme); } catch { /* ignore */ }
+  }, [theme]);
   const lastPost = useRef("");
   const firstFormatRun = useRef(true);
 
@@ -172,7 +190,7 @@ export default function App() {
     const url = window.location.href;
     try {
       await navigator.clipboard.writeText(url);
-      setCopied("Link copied");
+      showToast("Link copied to clipboard", "ok");
     } catch {
       try {
         const t = document.createElement("textarea");
@@ -182,16 +200,18 @@ export default function App() {
         document.execCommand("copy");
         document.body.removeChild(t);
         setCopied("Link copied");
+        showToast("Link copied to clipboard", "ok");
       } catch {
         setCopied("Copy failed");
+        showToast("Could not copy link", "err");
       }
     }
     setTimeout(() => setCopied(""), 1800);
   }
 
   if (error) return <Shell><p className="err">Could not load: {error}</p></Shell>;
-  if (!ready || !selected) return <Shell><p className="muted">Loading model…</p></Shell>;
-  if (!detail || detail.id !== selected.id) return <Shell><p className="muted">Loading match…</p></Shell>;
+  if (!ready || !selected) return <Shell><CardSkeleton rows={4} /></Shell>;
+  if (!detail || detail.id !== selected.id) return <Shell><CardSkeleton rows={4} /></Shell>;
 
   const match = detail;
   const n1 = match.firstInnings.score.length;
@@ -221,21 +241,37 @@ export default function App() {
     <Shell>
       <div className="row-head">
         <h1>Chase win probability</h1>
-        <div className="seg">
-          {["T20", "ODI"].map((f) => (
-            <button key={f} className={format === f ? "on" : ""} onClick={() => setFormat(f)}>{f}</button>
-          ))}
+        <div className="head-actions">
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            onClick={() => {
+              const next = theme === "dark" ? "light" : "dark";
+              setTheme(next);
+              showToast(next === "dark" ? "Dark mode" : "Light mode");
+            }}
+          >
+            {theme === "dark" ? "☀" : "☾"}
+          </button>
+          <div className="seg">
+            {["T20", "ODI"].map((f) => (
+              <button key={f} className={format === f ? "on" : ""} onClick={() => setFormat(f)}>{f}</button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {live && live.ok && live.live && live.match && (
+      {FLAGS.LIVE_CARD && live && live.ok && live.live && live.match && (
         <LiveCard match={live.match} />
       )}
 
       <div className="tabs">
         <button className={tab === "match" ? "on" : ""} onClick={() => setTab("match")}>Match</button>
         <button className={tab === "set" ? "on" : ""} onClick={() => setTab("set")}>Set state</button>
-        <button className={tab === "fantasy" ? "on" : ""} onClick={() => setTab("fantasy")}>Fantasy XI</button>
+        {FLAGS.FANTASY_LIVE && (
+          <button className={tab === "fantasy" ? "on" : ""} onClick={() => setTab("fantasy")}>Fantasy XI</button>
+        )}
         {RECORD_LIVE && (
           <button className={tab === "record" ? "on" : ""} onClick={() => setTab("record")}>Record</button>
         )}
@@ -308,7 +344,7 @@ export default function App() {
         </>
       )}
 
-      {tab === "fantasy" && (
+      {FLAGS.FANTASY_LIVE && tab === "fantasy" && (
         <div className="tab-panel">
           <Suspense fallback={<CardSkeleton rows={5} />}>
             <Fantasy />
@@ -325,15 +361,54 @@ export default function App() {
       )}
 
       {tab === "set" && (
-        <>
+        <div className="tab-panel">
           <Prob p={handP} />
+          <div className="set-actions">
+            {prevHandState && (
+              <button
+                className="link-btn"
+                type="button"
+                onClick={() => {
+                  setRuns(prevHandState.runs);
+                  setBalls(prevHandState.balls);
+                  setWickets(prevHandState.wickets);
+                  setTarget(prevHandState.target);
+                  setPrevHandState(null);
+                  showToast("Previous state restored", "ok");
+                }}
+              >
+                Undo reset
+              </button>
+            )}
+            <button
+              className="link-btn"
+              type="button"
+              onClick={() => {
+                setPrevHandState({ runs, balls, wickets, target });
+                setRuns(60);
+                setBalls(60);
+                setWickets(3);
+                setTarget(PAR_TARGET[format]);
+                showToast("State reset (click Undo reset to revert)");
+              }}
+            >
+              Reset
+            </button>
+          </div>
           <Slider label="Runs needed" value={runs} min={0} max={format === "T20" ? 200 : 350} onChange={setRuns} />
           <Slider label="Balls left" value={balls} min={1} max={format === "T20" ? 120 : 300} onChange={setBalls} />
           <Slider label="Wickets lost" value={wickets} min={0} max={9} onChange={setWickets} />
           <Slider label="Target" value={target} min={format === "T20" ? 100 : 150} max={format === "T20" ? 240 : 420} onChange={setTarget} />
+          {runs > target && (
+            <p className="field-hint">Runs needed ({runs}) is higher than the target ({target}).</p>
+          )}
+          {runs === 0 && (
+            <p className="field-hint">Target already reached — chasing side wins.</p>
+          )}
           <p className="muted small">Required rate {((runs * 6) / balls).toFixed(2)} · {balls} balls left</p>
-        </>
+        </div>
       )}
+      <Toast message={toast?.message} tone={toast?.tone} />
     </Shell>
   );
 }

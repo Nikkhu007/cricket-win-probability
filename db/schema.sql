@@ -31,6 +31,8 @@ create table if not exists deliveries (
 
 create index if not exists deliveries_match_ball_idx on deliveries (match_key, ball);
 create index if not exists matches_type_date_idx on matches (match_type, match_date desc);
+create index if not exists matches_date_idx on matches (match_date desc);
+create index if not exists matches_team_idx on matches (chasing_team);
 
 -- Convenience view: the state a live app asks for, with the chase outcome.
 create or replace view chase_states as
@@ -40,9 +42,11 @@ select d.match_key, m.match_type, m.match_date, m.chasing_team, m.target,
 from deliveries d
 join matches m using (match_key);
 
--- Row level security: the API uses the service role key, which bypasses RLS.
--- If you expose these tables with the anon key, enable RLS and add read policies:
--- alter table matches enable row level security;
--- alter table deliveries enable row level security;
--- create policy "public read" on matches for select using (true);
--- create policy "public read" on deliveries for select using (true);
+-- Row level security: the API uses the direct/service role (bypasses RLS).
+-- Public anon clients get read-only access and cannot mutate any rows.
+alter table matches enable row level security;
+alter table deliveries enable row level security;
+drop policy if exists "public read" on matches;
+create policy "public read" on matches for select using (true);
+drop policy if exists "public read" on deliveries;
+create policy "public read" on deliveries for select using (true);
