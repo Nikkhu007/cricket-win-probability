@@ -1,6 +1,6 @@
 // Live match state from the Cloudflare Worker (worker/index.js).
 // The Worker holds the cricket API key; the browser never sees it.
-const LIVE_URL = import.meta.env.VITE_LIVE_URL || "https://green-glade-cf48.njborse007.workers.dev/live";
+const LIVE_URL = import.meta.env.VITE_LIVE_URL || "https://cricket-live.njborse007.workers.dev/live";
 
 export async function fetchLive(timeoutMs = 4000) {
   const ctrl = new AbortController();
