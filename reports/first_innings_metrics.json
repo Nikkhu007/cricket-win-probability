@@ -1,0 +1,391 @@
+{
+  "generated_at": "2026-12-26T05:22:58+00:00",
+  "train_end": "2021-01-01",
+  "calib_end": "2023-01-01",
+  "formats": {
+    "T20": {
+      "train_matches": 2345,
+      "calib_matches": 1186,
+      "test_matches": 3687,
+      "test_balls": 460999,
+      "raw": {
+        "n": 460999,
+        "accuracy": 0.6535610706313897,
+        "log_loss": 0.6173307999034083,
+        "brier": 0.2149184117175486,
+        "auc": 0.719767475570382,
+        "ece": 0.0401647704747643,
+        "base_rate": 0.5019468588868956
+      },
+      "calibrated": {
+        "n": 460999,
+        "accuracy": 0.6566868908609346,
+        "log_loss": 0.6166949558583601,
+        "brier": 0.21363696447500252,
+        "auc": 0.7195279392579977,
+        "ece": 0.019839735567419924,
+        "base_rate": 0.5019468588868956
+      },
+      "calibration_raw": [
+        {
+          "bin": "0.0-0.1",
+          "n": 5688,
+          "predicted": 0.051,
+          "observed": 0.008
+        },
+        {
+          "bin": "0.1-0.2",
+          "n": 10183,
+          "predicted": 0.158,
+          "observed": 0.089
+        },
+        {
+          "bin": "0.2-0.3",
+          "n": 22188,
+          "predicted": 0.256,
+          "observed": 0.174
+        },
+        {
+          "bin": "0.3-0.4",
+          "n": 51331,
+          "predicted": 0.357,
+          "observed": 0.287
+        },
+        {
+          "bin": "0.4-0.5",
+          "n": 93260,
+          "predicted": 0.454,
+          "observed": 0.395
+        },
+        {
+          "bin": "0.5-0.6",
+          "n": 99027,
+          "predicted": 0.537,
+          "observed": 0.511
+        },
+        {
+          "bin": "0.6-0.7",
+          "n": 87073,
+          "predicted": 0.651,
+          "observed": 0.618
+        },
+        {
+          "bin": "0.7-0.8",
+          "n": 65173,
+          "predicted": 0.748,
+          "observed": 0.737
+        },
+        {
+          "bin": "0.8-0.9",
+          "n": 27076,
+          "predicted": 0.818,
+          "observed": 0.834
+        }
+      ],
+      "calibration_calibrated": [
+        {
+          "bin": "0.0-0.1",
+          "n": 13573,
+          "predicted": 0.037,
+          "observed": 0.051
+        },
+        {
+          "bin": "0.1-0.2",
+          "n": 31556,
+          "predicted": 0.142,
+          "observed": 0.181
+        },
+        {
+          "bin": "0.2-0.3",
+          "n": 34893,
+          "predicted": 0.235,
+          "observed": 0.288
+        },
+        {
+          "bin": "0.3-0.4",
+          "n": 85460,
+          "predicted": 0.371,
+          "observed": 0.377
+        },
+        {
+          "bin": "0.4-0.5",
+          "n": 57729,
+          "predicted": 0.463,
+          "observed": 0.472
+        },
+        {
+          "bin": "0.5-0.6",
+          "n": 97322,
+          "predicted": 0.548,
+          "observed": 0.547
+        },
+        {
+          "bin": "0.6-0.7",
+          "n": 62060,
+          "predicted": 0.647,
+          "observed": 0.666
+        },
+        {
+          "bin": "0.7-0.8",
+          "n": 29726,
+          "predicted": 0.746,
+          "observed": 0.733
+        },
+        {
+          "bin": "0.8-0.9",
+          "n": 38845,
+          "predicted": 0.842,
+          "observed": 0.784
+        },
+        {
+          "bin": "0.9-1.0",
+          "n": 9835,
+          "predicted": 0.975,
+          "observed": 0.878
+        }
+      ],
+      "phases_calibrated": {
+        "first_third": {
+          "n": 157594,
+          "accuracy": 0.6136591494600048,
+          "log_loss": 0.6520177872017184,
+          "brier": 0.22991688235750724,
+          "auc": 0.662793723941683,
+          "ece": 0.021079111001398566,
+          "base_rate": 0.4928169854182266
+        },
+        "middle_third": {
+          "n": 155132,
+          "accuracy": 0.6750058015109713,
+          "log_loss": 0.5974242872852764,
+          "brier": 0.20527993978515371,
+          "auc": 0.7438977936842085,
+          "ece": 0.02057284119101938,
+          "base_rate": 0.49518474589381944
+        },
+        "last_third": {
+          "n": 148273,
+          "accuracy": 0.6832531883754965,
+          "log_loss": 0.5993137136521219,
+          "brier": 0.20507724406339797,
+          "auc": 0.7517871040587819,
+          "ece": 0.05381011143387308,
+          "base_rate": 0.5187255940056518
+        }
+      },
+      "range_coverage_20_80": 0.5613070744188166,
+      "range_widen_factor": 1.1,
+      "range_median_width": 38.0,
+      "web": {
+        "format": "T20",
+        "max_score": 240,
+        "score_step": 2,
+        "balls": 120,
+        "cells": 145200,
+        "gz_bytes": 18903,
+        "par_rr": 8.0,
+        "rr_bins": 3,
+        "layout": "(score_idx*10 + wickets)*balls + (balls_remaining-1)",
+        "note": "value already includes the run-rate bin implied by score and balls",
+        "range_gz_bytes": 4525,
+        "range_layout": "((rr_bin*10 + wickets)*(balls+1) + balls_remaining)*2 + [low, high]",
+        "range_widen_factor": 1.1
+      }
+    },
+    "ODI": {
+      "train_matches": 1801,
+      "calib_matches": 288,
+      "test_matches": 686,
+      "test_balls": 199744,
+      "raw": {
+        "n": 199744,
+        "accuracy": 0.6448454021147069,
+        "log_loss": 0.6214178257530336,
+        "brier": 0.21705349178708136,
+        "auc": 0.7043160713495665,
+        "ece": 0.026048679128715592,
+        "base_rate": 0.5137776353732778
+      },
+      "calibrated": {
+        "n": 199744,
+        "accuracy": 0.6443697933354694,
+        "log_loss": 0.6251520940059141,
+        "brier": 0.21764349204431352,
+        "auc": 0.7035321496911167,
+        "ece": 0.027759053771344057,
+        "base_rate": 0.5137776353732778
+      },
+      "calibration_raw": [
+        {
+          "bin": "0.0-0.1",
+          "n": 3783,
+          "predicted": 0.053,
+          "observed": 0.048
+        },
+        {
+          "bin": "0.1-0.2",
+          "n": 6682,
+          "predicted": 0.156,
+          "observed": 0.107
+        },
+        {
+          "bin": "0.2-0.3",
+          "n": 14625,
+          "predicted": 0.256,
+          "observed": 0.265
+        },
+        {
+          "bin": "0.3-0.4",
+          "n": 36453,
+          "predicted": 0.357,
+          "observed": 0.393
+        },
+        {
+          "bin": "0.4-0.5",
+          "n": 40401,
+          "predicted": 0.45,
+          "observed": 0.465
+        },
+        {
+          "bin": "0.5-0.6",
+          "n": 36771,
+          "predicted": 0.549,
+          "observed": 0.585
+        },
+        {
+          "bin": "0.6-0.7",
+          "n": 29306,
+          "predicted": 0.648,
+          "observed": 0.615
+        },
+        {
+          "bin": "0.7-0.8",
+          "n": 20880,
+          "predicted": 0.747,
+          "observed": 0.763
+        },
+        {
+          "bin": "0.8-0.9",
+          "n": 9393,
+          "predicted": 0.845,
+          "observed": 0.852
+        },
+        {
+          "bin": "0.9-1.0",
+          "n": 1450,
+          "predicted": 0.91,
+          "observed": 0.865
+        }
+      ],
+      "calibration_calibrated": [
+        {
+          "bin": "0.0-0.1",
+          "n": 1444,
+          "predicted": 0.062,
+          "observed": 0.017
+        },
+        {
+          "bin": "0.1-0.2",
+          "n": 12150,
+          "predicted": 0.135,
+          "observed": 0.12
+        },
+        {
+          "bin": "0.2-0.3",
+          "n": 17707,
+          "predicted": 0.253,
+          "observed": 0.288
+        },
+        {
+          "bin": "0.3-0.4",
+          "n": 27515,
+          "predicted": 0.362,
+          "observed": 0.411
+        },
+        {
+          "bin": "0.4-0.5",
+          "n": 28357,
+          "predicted": 0.46,
+          "observed": 0.446
+        },
+        {
+          "bin": "0.5-0.6",
+          "n": 76421,
+          "predicted": 0.554,
+          "observed": 0.574
+        },
+        {
+          "bin": "0.6-0.7",
+          "n": 10616,
+          "predicted": 0.666,
+          "observed": 0.703
+        },
+        {
+          "bin": "0.7-0.8",
+          "n": 9251,
+          "predicted": 0.762,
+          "observed": 0.773
+        },
+        {
+          "bin": "0.8-0.9",
+          "n": 13858,
+          "predicted": 0.872,
+          "observed": 0.826
+        },
+        {
+          "bin": "0.9-1.0",
+          "n": 2425,
+          "predicted": 0.99,
+          "observed": 0.881
+        }
+      ],
+      "phases_calibrated": {
+        "first_third": {
+          "n": 70965,
+          "accuracy": 0.5941379553300923,
+          "log_loss": 0.6677237732707014,
+          "brier": 0.23791208726096302,
+          "auc": 0.6324011469630106,
+          "ece": 0.05295331706379217,
+          "base_rate": 0.4890720777848235
+        },
+        "middle_third": {
+          "n": 68967,
+          "accuracy": 0.6681456348688504,
+          "log_loss": 0.602720981812779,
+          "brier": 0.2082807030238113,
+          "auc": 0.7322326291974641,
+          "ece": 0.026527117244729802,
+          "base_rate": 0.4974263053344353
+        },
+        "last_third": {
+          "n": 59812,
+          "accuracy": 0.6765532000267505,
+          "log_loss": 0.6005066599057053,
+          "brier": 0.20439134549892884,
+          "auc": 0.7401174687128271,
+          "ece": 0.021858246104323045,
+          "base_rate": 0.5619440914866582
+        }
+      },
+      "range_coverage_20_80": 0.5570530278756809,
+      "range_widen_factor": 1.1,
+      "range_median_width": 66.0,
+      "web": {
+        "format": "ODI",
+        "max_score": 400,
+        "score_step": 2,
+        "balls": 300,
+        "cells": 603000,
+        "gz_bytes": 32447,
+        "par_rr": 5.5,
+        "rr_bins": 3,
+        "layout": "(score_idx*10 + wickets)*balls + (balls_remaining-1)",
+        "note": "value already includes the run-rate bin implied by score and balls",
+        "range_gz_bytes": 10947,
+        "range_layout": "((rr_bin*10 + wickets)*(balls+1) + balls_remaining)*2 + [low, high]",
+        "range_widen_factor": 1.1
+      }
+    }
+  }
+}
