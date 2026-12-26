@@ -261,6 +261,71 @@ def project(history, match_date, roles, half_life_days=120, shrink=6.0, window=2
     return out
 
 
+def involvement(sub):
+    return (
+        (sub["balls"] > 0) | (sub["runs"] > 0) | (sub["bowled_balls"] > 0)
+        | (sub["catches"] > 0) | (sub["stumpings"] > 0) | (sub["runouts"] > 0) | (sub["out"] > 0)
+    )
+
+
+def played_map(df):
+    """match_id -> set of players who actually took part, per team."""
+    inv = df[involvement(df)]
+    out = {}
+    for (mid, team), g in inv.groupby(["match_id", "team"]):
+        out.setdefault((mid, team), set()).update(g["player"])
+    return out
+
+
+def team_history(df, played):
+    """team -> [(date, match_id, players)] sorted by date, built once."""
+    out = defaultdict(list)
+    for (mid, team), players in played.items():
+        out[team].append((mid, players))
+    dates = df.groupby("match_id")["date"].first().to_dict()
+    for team, items in out.items():
+        items.sort(key=lambda it: dates.get(it[0], pd.Timestamp("2000-01-01")))
+        out[team] = [(dates.get(mid), mid, players) for mid, players in items]
+    return out
+
+
+def predict_lineup(df, team, date, played, lookback=8, proj=None, roles=None, hist_index=None):
+    """Suggested XI before the toss: who this team picked in its last few matches.
+
+    Recency-weighted selection frequency, then the best projected players to
+    fill any gap. Returns (players, confidence) where confidence is the mean
+    selection rate of the eleven.
+    """
+    if hist_index is not None:
+        past = [(d, mid, pl) for d, mid, pl in hist_index.get(team, []) if d < date][-lookback:]
+    else:
+        past = [
+            (d, mid, played.get((mid, team), set()))
+            for mid, d in df[(df["team"] == team) & (df["date"] < date)][["match_id", "date"]]
+            .drop_duplicates()
+            .sort_values("date")
+            .tail(lookback)
+            .itertuples(index=False, name=None)
+        ]
+    if not past:
+        return [], 0.0
+    weights = [0.85 ** (len(past) - 1 - i) for i in range(len(past))]
+    counts, total = defaultdict(float), sum(weights)
+    for (_, _, players), w in zip(past, weights):
+        for player in players:
+            counts[player] += w
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    xi = [p for p, _ in ranked[:11]]
+    if len(xi) < 11 and proj:
+        for p in sorted(proj, key=lambda x: -proj[x]):
+            if p not in xi:
+                xi.append(p)
+            if len(xi) == 11:
+                break
+    conf = float(np.mean([counts.get(p, 0.0) / total for p in xi])) if xi else 0.0
+    return xi[:11], conf
+
+
 def match_roles(players, stats):
     """Roles for one match's squad, forced into a shape a legal XI can meet.
 
@@ -447,7 +512,7 @@ def random_legal(pool, teams, roles, rng, tries=200):
     return None
 
 
-def backtest(df, since, limit=0, seed=7):
+def backtest(df, since, limit=0, seed=7, lineups=False):
     roles = infer_roles(df)
     matches = (
         df[(df["date"] >= since) & (df["date"] < pd.Timestamp("2027-01-01"))]
@@ -461,6 +526,8 @@ def backtest(df, since, limit=0, seed=7):
     idx = index_players(df)
     stats = player_stats(df)
     vfac = venue_factors(df)
+    played = played_map(df) if lineups else {}
+    hist_index = team_history(df, played) if lineups else None
     pre = df[df["date"] < pd.Timestamp(since)]
     role_base = {
         role: group[["bat_pts", "bowl_pts", "field_pts"]].mean().to_numpy()
@@ -502,6 +569,29 @@ def backtest(df, since, limit=0, seed=7):
         if len(proj) < 22:
             skipped["thin_history"] += 1
             continue
+        if lineups:
+            # pick from predicted lineups, not the actual ones
+            pool_players, confs = [], []
+            for team in sorted(set(teams.values())):
+                xi_pred, conf = predict_lineup(df, team, m["date"], played, proj=proj, hist_index=hist_index)
+                pool_players += xi_pred
+                confs.append(conf)
+            if len(pool_players) < XI_SIZE:
+                skipped["no_legal_xi"] += 1
+                continue
+            proj = {p: proj.get(p, 0.0) for p in pool_players}
+            teams_p = {p: teams.get(p, "?") for p in pool_players}
+            if any(t == "?" for t in teams_p.values()):
+                # a predicted player with no row in this match: attach his side
+                side = {}
+                for t in sorted(set(teams.values())):
+                    for p in pool_players:
+                        side.setdefault(p, t)
+                teams_p = {p: teams.get(p, side[p]) for p in pool_players}
+            teams = teams_p
+            actual = {p: actual.get(p, 0.0) for p in pool_players}
+            lineup_conf = float(np.mean(confs)) if confs else 0.0
+            lineup_hit = float(np.mean([1.0 if actual.get(p, 0.0) > 0 else 0.0 for p in pool_players]))
         mroles = match_roles(list(actual), stats)
         prices = price_map(proj)
         xi = optimize(proj, teams, mroles, rng=rng, tries=60)
@@ -542,6 +632,8 @@ def backtest(df, since, limit=0, seed=7):
                 "cost_free": cost_free,
                 "cost_budget": cost_budget,
                 "venue_covered": bool(venue and any((p, venue) in vfac for p in actual)),
+                "lineup_conf": lineup_conf if lineups else float("nan"),
+                "lineup_hit": lineup_hit if lineups else float("nan"),
                 "random_points": float(np.mean([sum(actual[p] for p in x) for x in rnd])),
                 "oracle_points": sum(actual[p] for p in oracle),
                 "proj_xi": float(sum(proj[p] for p in xi)),
@@ -561,6 +653,7 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out", default="reports/fantasy_backtest.json")
     ap.add_argument("--xi", default="")
+    ap.add_argument("--lineups", action="store_true")
     args = ap.parse_args()
 
     paths = [
@@ -572,7 +665,7 @@ def main():
     print(f"loaded {len(df):,} player-innings from {df['match_id'].nunique():,} matches")
 
     if args.backtest:
-        res, roles = backtest(df, pd.Timestamp(args.since), limit=args.limit)
+        res, roles = backtest(df, pd.Timestamp(args.since), limit=args.limit, lineups=args.lineups)
         if res.empty:
             print("no matches backtested")
             return
@@ -619,6 +712,14 @@ def main():
                 "mean_cost_unconstrained": float(res["cost_free"].mean()),
                 "mean_cost_constrained": float(res["cost_budget"].mean()),
                 "rule": "price proxy 6.5-9.5 by projection percentile, budget 100",
+            },
+            "lineups": {
+                "mode": bool(args.lineups),
+                "xi_points": float(res["xi_points"].mean()),
+                "random_points": float(res["random_points"].mean()),
+                "mean_confidence": float(res["lineup_conf"].mean()) if args.lineups else None,
+                "mean_hit_rate": float(res["lineup_hit"].mean()) if args.lineups else None,
+                "rule": "selection frequency in the team's last 8 matches, recency-weighted 0.85, gaps filled by projection",
             },
             "skipped": res.attrs.get("skipped", {}),
             "roles": {k: int(v) for k, v in pd.Series(roles).value_counts().items()},
