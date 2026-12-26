@@ -2,11 +2,14 @@
 
 Win probability for T20 and ODI run chases, from a live scoreboard state:
 score, wickets, overs bowled, target. Trained on ball-by-ball data from
-[Cricsheet](https://cricsheet.org) and served as a FastAPI endpoint, so a live
-score feed can plug straight in.
+[Cricsheet](https://cricsheet.org), then run entirely in the browser - the
+model is a set of lookup tables, so there is no server in the path.
 
-Part of a cricket companion app: Phase 1 is the live feed plus win probability;
-momentum, a fantasy XI optimiser and auto highlights come next.
+**Live: https://cricket-win-probability-dyk.pages.dev** - win probability and a
+first-innings projection for the match being played, replay of any past chase,
+a fantasy XI optimiser with its own backtest, and a track record of the live
+calls. A small Cloudflare Worker holds the cricket data API key and serves the
+live feed; the FastAPI app in `api/` is a reference server for the same model.
 
 ## Results
 
