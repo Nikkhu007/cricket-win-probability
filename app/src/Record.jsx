@@ -7,11 +7,24 @@ export default function Record() {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
 
-  useEffect(() => {
+  const load = () => {
+    setErr(null);
+    setData(null);
     fetchRecord().then((r) => (r.ok ? setData(r) : setErr(r.reason)));
+  };
+
+  useEffect(() => {
+    load();
   }, []);
 
-  if (err) return <p className="err">Could not load the record: {err}</p>;
+  if (err) {
+    return (
+      <div className="empty">
+        <p className="err" style={{ marginTop: 0 }}>Could not load the record: {err}</p>
+        <button className="link-btn" type="button" onClick={load}>Retry</button>
+      </div>
+    );
+  }
   if (!data) return <CardSkeleton rows={3} />;
 
   const s = data.summary || {};

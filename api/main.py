@@ -67,10 +67,19 @@ def load_models():
     return _MODELS
 
 
+MAX_CONCURRENT_REQUESTS = int(os.environ.get("MAX_CONCURRENT_REQUESTS", "64"))
+_IN_FLIGHT = 0
+_IN_FLIGHT_LOCK = threading.Lock()
+
+
 @asynccontextmanager
 async def lifespan(_app):
     load_models()
-    yield
+    try:
+        yield
+    finally:
+        db.close_pool()
+        cache.close()
 
 
 app = FastAPI(
@@ -101,24 +110,51 @@ def _check_rate_limit(client_ip: str) -> bool:
         return count <= RATE_LIMIT_PER_MINUTE
 
 
+def _apply_security_headers(headers) -> None:
+    headers["X-Content-Type-Options"] = "nosniff"
+    headers["X-Frame-Options"] = "DENY"
+    headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "object-src 'none'; frame-ancestors 'none'"
+    )
+
+
 @app.middleware("http")
 async def observability_and_rate_limit(request: Request, call_next):
-    global _REQUEST_COUNT, _ERROR_COUNT
+    global _REQUEST_COUNT, _ERROR_COUNT, _IN_FLIGHT
     req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
     path = request.url.path
     start = time.perf_counter()
 
     if path not in ("/health", "/metrics"):
+        # Backpressure: shed load cleanly when saturated
+        with _IN_FLIGHT_LOCK:
+            if _IN_FLIGHT >= MAX_CONCURRENT_REQUESTS:
+                resp = JSONResponse(
+                    {"detail": "server busy, please retry"},
+                    status_code=503,
+                    headers={"X-Request-ID": req_id, "Retry-After": "5"},
+                )
+                _apply_security_headers(resp.headers)
+                return resp
+            _IN_FLIGHT += 1
+
         client_ip = (
             request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
             or (request.client.host if request.client else "unknown")
         )
         if not _check_rate_limit(client_ip):
+            with _IN_FLIGHT_LOCK:
+                _IN_FLIGHT = max(0, _IN_FLIGHT - 1)
             resp = JSONResponse(
                 {"detail": "rate limit exceeded, try again shortly"},
                 status_code=429,
                 headers={"X-Request-ID": req_id, "Retry-After": "60"},
             )
+            _apply_security_headers(resp.headers)
             log.warning(json.dumps({
                 "event": "rate_limited",
                 "request_id": req_id,
@@ -127,6 +163,9 @@ async def observability_and_rate_limit(request: Request, call_next):
                 "status": 429,
             }))
             return resp
+        counted_flight = True
+    else:
+        counted_flight = False
 
     try:
         response = await call_next(request)
@@ -146,6 +185,10 @@ async def observability_and_rate_limit(request: Request, call_next):
             "error": str(exc),
         }))
         raise
+    finally:
+        if counted_flight:
+            with _IN_FLIGHT_LOCK:
+                _IN_FLIGHT = max(0, _IN_FLIGHT - 1)
 
     duration_ms = round((time.perf_counter() - start) * 1000, 2)
     with _LATENCY_LOCK:
@@ -154,6 +197,7 @@ async def observability_and_rate_limit(request: Request, call_next):
             _ERROR_COUNT += 1
         _LATENCIES_MS.append(duration_ms)
     response.headers["X-Request-ID"] = req_id
+    _apply_security_headers(response.headers)
     entry = {
         "event": "slow_request" if duration_ms >= SLOW_REQUEST_MS else "request",
         "request_id": req_id,

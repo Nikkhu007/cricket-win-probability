@@ -28,6 +28,13 @@ def _get_pool():
     return _pool
 
 
+def close_pool() -> None:
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
+
+
 @contextmanager
 def cursor():
     with _get_pool().connection() as conn:

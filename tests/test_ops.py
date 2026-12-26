@@ -87,3 +87,21 @@ def test_gzip_compression_on_batch_response():
     assert r.status_code == 200
     assert r.headers.get("content-encoding") == "gzip"
     assert len(r.json()) == 10
+
+
+def test_security_headers_present():
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.headers.get("x-content-type-options") == "nosniff"
+    assert r.headers.get("x-frame-options") == "DENY"
+    assert "strict-transport-security" in r.headers
+    assert "content-security-policy" in r.headers
+
+
+def test_backpressure_returns_503(monkeypatch):
+    monkeypatch.setattr(main, "MAX_CONCURRENT_REQUESTS", 1)
+    monkeypatch.setattr(main, "_IN_FLIGHT", 1)
+    r = client.post("/predict", json={"format": "T20", "innings": 2, "score": 90,
+                                      "wickets": 3, "overs": 10.0, "target": 180})
+    assert r.status_code == 503
+    assert r.headers.get("retry-after") == "5"

@@ -172,3 +172,16 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.2px; }
 /* inline form validation hints */
 .field-hint { font-size: 12px; color: #fbbf24; margin: 6px 0 0; }
 .set-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+/* tactile button feedback, keyboard focus, and contrast */
+button:active { transform: scale(0.97); }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+.pick-why, .search::placeholder { color: #8da2bf; }
+:root[data-theme="light"] .pick-why,
+:root[data-theme="light"] .search::placeholder { color: #475569; }
+@media (prefers-reduced-motion: reduce) {
+  button:active { transform: none; }
+}

@@ -133,3 +133,13 @@ def health_info() -> dict[str, Any]:
         return {"enabled": True, "ok": bool(client.ping())}
     except Exception:
         return {"enabled": True, "ok": False}
+
+
+def close() -> None:
+    global _client
+    if _client is not None:
+        try:
+            _client.close()
+        except Exception:
+            pass
+        _client = None
