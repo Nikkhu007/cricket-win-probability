@@ -79,6 +79,52 @@ async function bumpQuota(env, key, hits) {
   }
 }
 
+// --- upstream resilience: timeout + retry with backoff + circuit breaker ----
+const UPSTREAM_TIMEOUT_MS = 5000;
+const UPSTREAM_RETRIES = 2;
+const CB_KEY = "cb:upstream";
+const CB_THRESHOLD = 3;
+const CB_OPEN_MS = 60 * 1000;
+
+async function fetchUpstreamJson(env, url) {
+  const cb = (await readCache(env, CB_KEY)) || { failures: 0, openUntil: 0 };
+  if (cb.openUntil && Date.now() < cb.openUntil) {
+    throw new Error("circuit_open");
+  }
+  let lastErr;
+  for (let attempt = 0; attempt <= UPSTREAM_RETRIES; attempt += 1) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, {
+        headers: { accept: "application/json" },
+        cf: { cacheTtl: 0 },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (cb.failures > 0 || cb.openUntil) {
+        await writeCache(env, CB_KEY, { failures: 0, openUntil: 0 });
+      }
+      return data;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < UPSTREAM_RETRIES) {
+        const delayMs = 200 * Math.pow(2, attempt);
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const failures = (cb.failures || 0) + 1;
+  await writeCache(env, CB_KEY, {
+    failures,
+    openUntil: failures >= CB_THRESHOLD ? Date.now() + CB_OPEN_MS : 0,
+  });
+  throw lastErr;
+}
+
 function oversToBalls(o) {
   const whole = Math.floor(o || 0);
   return whole * 6 + Math.round(((o || 0) - whole) * 10);
@@ -246,11 +292,7 @@ async function resolvePending(env, { force = false } = {}) {
   }
   let payload;
   try {
-    const res = await fetch(`${UPSTREAM}?apikey=${env.CRICKET_API_KEY}&offset=0`, {
-      headers: { accept: "application/json" },
-      cf: { cacheTtl: 0 },
-    });
-    payload = await res.json();
+    payload = await fetchUpstreamJson(env, `${UPSTREAM}?apikey=${env.CRICKET_API_KEY}&offset=0`);
     await bumpQuota(env, q.key, q.hits);
   } catch {
     return { checked: 0, resolved: 0, error: "upstream" };
@@ -394,11 +436,7 @@ export default {
 
     let payload;
     try {
-      const res = await fetch(`${UPSTREAM}?apikey=${env.CRICKET_API_KEY}&offset=0`, {
-        headers: { accept: "application/json" },
-        cf: { cacheTtl: 0 },
-      });
-      payload = await res.json();
+      payload = await fetchUpstreamJson(env, `${UPSTREAM}?apikey=${env.CRICKET_API_KEY}&offset=0`);
     } catch (err) {
       const fallback = cached ? cached.data : { live: false, match: null };
       return json({ ...fallback, cached: true, ageSeconds: age, upstreamError: String(err) }, cors);

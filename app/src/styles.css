@@ -85,3 +85,64 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.2px; }
 
 .watch { float: right; color: #93c5fd; text-decoration: none; font-weight: 600; }
 .watch:active { text-decoration: underline; }
+
+/* layout-shift prevention */
+.prob { min-height: 62px; }
+.live { min-height: 156px; }
+.curve, .momentum { contain: layout; }
+
+/* skeleton loaders */
+.skel-wrap { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.skel {
+  border-radius: 10px;
+  background: linear-gradient(90deg, #111a2c 25%, #1a2842 50%, #111a2c 75%);
+  background-size: 200% 100%;
+  animation: skel-shimmer 1.3s ease-in-out infinite;
+}
+.skel-lg { height: 52px; width: 45%; }
+.skel-bar { height: 10px; width: 100%; border-radius: 999px; }
+.skel-card { height: 64px; width: 100%; border-radius: 12px; }
+@keyframes skel-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* empty states */
+.empty {
+  background: var(--card);
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 20px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 12px;
+}
+
+/* subtle tab transitions */
+.tab-panel { animation: panel-in 180ms ease-out; }
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.tabs button, .seg button, .link-btn { transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; }
+
+/* responsive tablet & desktop */
+@media (min-width: 768px) {
+  .app { max-width: 680px; padding: 28px 24px 56px; }
+  h1 { font-size: 20px; }
+  .prob { font-size: 72px; min-height: 72px; }
+  .curve, .momentum { height: 116px; }
+}
+@media (min-width: 1024px) {
+  .app { max-width: 760px; }
+}
+@media (max-width: 420px) {
+  .prob { font-size: 52px; min-height: 52px; }
+  .tabs button { padding: 8px 6px; font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel, .tab-panel { animation: none; }
+  .bar div, .tabs button, .seg button, .link-btn { transition: none; }
+}

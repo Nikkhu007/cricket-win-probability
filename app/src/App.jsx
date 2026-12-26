@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { loadModels, lookup, lookupProjection, projectedRange } from "./wp.js";
 import { fetchLive, postCall } from "./live.js";
-import Fantasy from "./Fantasy.jsx";
-import Record from "./Record.jsx";
 import { useDebouncedValue } from "./useDebouncedValue.js";
+import { CardSkeleton } from "./Skeleton.jsx";
+
+const Fantasy = lazy(() => import("./Fantasy.jsx"));
+const Record = lazy(() => import("./Record.jsx"));
 
 const PAR_TARGET = { T20: 160, ODI: 280 };
 // The record tab needs the Worker's /record endpoint; flip this when it deploys.
@@ -306,9 +308,21 @@ export default function App() {
         </>
       )}
 
-      {tab === "fantasy" && <Fantasy />}
+      {tab === "fantasy" && (
+        <div className="tab-panel">
+          <Suspense fallback={<CardSkeleton rows={5} />}>
+            <Fantasy />
+          </Suspense>
+        </div>
+      )}
 
-      {RECORD_LIVE && tab === "record" && <Record />}
+      {RECORD_LIVE && tab === "record" && (
+        <div className="tab-panel">
+          <Suspense fallback={<CardSkeleton rows={3} />}>
+            <Record />
+          </Suspense>
+        </div>
+      )}
 
       {tab === "set" && (
         <>

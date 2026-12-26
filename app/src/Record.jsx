@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { fetchRecord } from "./live.js";
+import { CardSkeleton } from "./Skeleton.jsx";
 
 // The public record: every live call the app made, against what happened.
 export default function Record() {
@@ -11,7 +12,7 @@ export default function Record() {
   }, []);
 
   if (err) return <p className="err">Could not load the record: {err}</p>;
-  if (!data) return <p className="muted">Loading the record…</p>;
+  if (!data) return <CardSkeleton rows={3} />;
 
   const s = data.summary || {};
   const entries = data.entries || [];
@@ -26,10 +27,9 @@ export default function Record() {
         </span>
       </div>
       {entries.length === 0 && (
-        <p className="muted small">
-          No calls recorded yet. The app writes one every time it shows a live India match, and the match is
-          checked against the result afterwards.
-        </p>
+        <div className="empty">
+          No calls recorded yet. The app logs one whenever it shows a live India match, then checks it against the result.
+        </div>
       )}
       <div className="xi">
         {entries.map((e) => (

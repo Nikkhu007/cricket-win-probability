@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useDebouncedValue } from "./useDebouncedValue.js";
+import { CardSkeleton } from "./Skeleton.jsx";
 
 // Fantasy XI: the optimizer's picks for a recent match, with the reason each
 // player is in, the credit cost and, in replay, what they actually scored.
@@ -86,8 +87,8 @@ export default function Fantasy() {
   }, [data, debouncedQ]);
 
   if (err) return <p className="err">Could not load fantasy data: {err}</p>;
-  if (!data) return <p className="muted">Loading the XI…</p>;
-  if (!data.length) return <p className="muted">No fantasy XIs yet.</p>;
+  if (!data) return <CardSkeleton rows={5} />;
+  if (!data.length) return <div className="empty">No fantasy XIs available yet.</div>;
 
   const match = data.find((m) => m.id === id) || pool[0] || data[data.length - 1];
   const beaten = match.actual_total != null;

@@ -7,16 +7,23 @@ Cricsheet ball-by-ball data (see ../src/train.py).
 No secrets are needed to run this service; configuration comes from the
 environment (MODELS_DIR, PORT).
 """
+import json
+import logging
 import os
 import sys
+import threading
+import time
+import uuid
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
 import joblib
 import numpy as np
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api import cache, db
@@ -27,12 +34,27 @@ if str(ROOT / "src") not in sys.path:
 
 from features import CORE_FEATURES, state_features  # noqa: E402
 
+log = logging.getLogger("cricket_wp.api")
+if not log.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    log.addHandler(handler)
+    log.setLevel(os.environ.get("LOG_LEVEL", "INFO").upper())
+
 MODELS_DIR = Path(os.environ.get("MODELS_DIR", ROOT / "models"))
+RATE_LIMIT_PER_MINUTE = int(os.environ.get("RATE_LIMIT_PER_MINUTE", "120"))
+SLOW_REQUEST_MS = float(os.environ.get("SLOW_REQUEST_MS", "500"))
 
 # Default feature list for legacy bundles without an explicit input_features key.
 INPUT_FEATURES = CORE_FEATURES
 
 _MODELS = {}
+_LATENCY_LOCK = threading.Lock()
+_LATENCIES_MS: deque[float] = deque(maxlen=2000)
+_REQUEST_COUNT = 0
+_ERROR_COUNT = 0
+_MEM_RATE_LOCK = threading.Lock()
+_MEM_RATE: dict[str, tuple[int, int]] = {}
 
 
 def load_models():
@@ -57,6 +79,94 @@ app = FastAPI(
     description="Chase win probability for T20 and ODI, from Cricsheet ball-by-ball data.",
     lifespan=lifespan,
 )
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+def _check_rate_limit(client_ip: str) -> bool:
+    if RATE_LIMIT_PER_MINUTE <= 0:
+        return True
+    bucket = int(time.time() // 60)
+    redis_count = cache.incr_window(f"wp:rl:{client_ip}:{bucket}", 65)
+    if redis_count is not None:
+        return redis_count <= RATE_LIMIT_PER_MINUTE
+    with _MEM_RATE_LOCK:
+        # Keep in-memory fallback bounded
+        if len(_MEM_RATE) > 5000:
+            _MEM_RATE.clear()
+        prev_bucket, count = _MEM_RATE.get(client_ip, (bucket, 0))
+        if prev_bucket != bucket:
+            prev_bucket, count = bucket, 0
+        count += 1
+        _MEM_RATE[client_ip] = (prev_bucket, count)
+        return count <= RATE_LIMIT_PER_MINUTE
+
+
+@app.middleware("http")
+async def observability_and_rate_limit(request: Request, call_next):
+    global _REQUEST_COUNT, _ERROR_COUNT
+    req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    path = request.url.path
+    start = time.perf_counter()
+
+    if path not in ("/health", "/metrics"):
+        client_ip = (
+            request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            or (request.client.host if request.client else "unknown")
+        )
+        if not _check_rate_limit(client_ip):
+            resp = JSONResponse(
+                {"detail": "rate limit exceeded, try again shortly"},
+                status_code=429,
+                headers={"X-Request-ID": req_id, "Retry-After": "60"},
+            )
+            log.warning(json.dumps({
+                "event": "rate_limited",
+                "request_id": req_id,
+                "method": request.method,
+                "path": path,
+                "status": 429,
+            }))
+            return resp
+
+    try:
+        response = await call_next(request)
+        status = response.status_code
+    except Exception as exc:
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        with _LATENCY_LOCK:
+            _REQUEST_COUNT += 1
+            _ERROR_COUNT += 1
+            _LATENCIES_MS.append(duration_ms)
+        log.error(json.dumps({
+            "event": "request_error",
+            "request_id": req_id,
+            "method": request.method,
+            "path": path,
+            "duration_ms": duration_ms,
+            "error": str(exc),
+        }))
+        raise
+
+    duration_ms = round((time.perf_counter() - start) * 1000, 2)
+    with _LATENCY_LOCK:
+        _REQUEST_COUNT += 1
+        if status >= 500:
+            _ERROR_COUNT += 1
+        _LATENCIES_MS.append(duration_ms)
+    response.headers["X-Request-ID"] = req_id
+    entry = {
+        "event": "slow_request" if duration_ms >= SLOW_REQUEST_MS else "request",
+        "request_id": req_id,
+        "method": request.method,
+        "path": path,
+        "status": status,
+        "duration_ms": duration_ms,
+    }
+    if duration_ms >= SLOW_REQUEST_MS:
+        log.warning(json.dumps(entry))
+    else:
+        log.info(json.dumps(entry))
+    return response
 
 
 class MatchState(BaseModel):
@@ -167,6 +277,31 @@ def health():
     if not _MODELS:
         load_models()
     return {"status": "ok", "models": sorted(_MODELS), "cache": cache.health_info()}
+
+
+@app.get("/metrics")
+def metrics():
+    """Lightweight operational metrics including p50/p95/p99 latency."""
+    with _LATENCY_LOCK:
+        samples = sorted(_LATENCIES_MS)
+        total = _REQUEST_COUNT
+        errors = _ERROR_COUNT
+
+    def pct(p: float) -> float:
+        if not samples:
+            return 0.0
+        idx = min(len(samples) - 1, int(round((p / 100.0) * (len(samples) - 1))))
+        return round(samples[idx], 2)
+
+    return {
+        "requests_total": total,
+        "errors_total": errors,
+        "latency_window": len(samples),
+        "latency_ms": {"p50": pct(50), "p95": pct(95), "p99": pct(99)},
+        "slow_request_threshold_ms": SLOW_REQUEST_MS,
+        "rate_limit_per_minute": RATE_LIMIT_PER_MINUTE,
+        "cache": cache.health_info(),
+    }
 
 
 @app.get("/model-info")

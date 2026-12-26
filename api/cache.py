@@ -68,6 +68,54 @@ def set_json(key: str, value: Any, ttl: int | None = None) -> bool:
         return False
 
 
+def delete(key: str) -> bool:
+    client = _get_client()
+    if client is None:
+        return False
+    try:
+        client.delete(key)
+        return True
+    except Exception as exc:
+        log.debug("Redis DELETE %s failed: %s", key, exc)
+        return False
+
+
+def delete_prefix(prefix: str) -> int:
+    """Invalidate all keys matching prefix using non-blocking SCAN."""
+    client = _get_client()
+    if client is None:
+        return 0
+    removed = 0
+    try:
+        batch = []
+        for key in client.scan_iter(match=f"{prefix}*", count=200):
+            batch.append(key)
+            if len(batch) >= 200:
+                removed += int(client.delete(*batch))
+                batch.clear()
+        if batch:
+            removed += int(client.delete(*batch))
+    except Exception as exc:
+        log.debug("Redis SCAN/DELETE %s* failed: %s", prefix, exc)
+    return removed
+
+
+def incr_window(key: str, window_seconds: int) -> int | None:
+    """Increment a rate-limit counter for the current window. Returns None if Redis unavailable."""
+    client = _get_client()
+    if client is None:
+        return None
+    try:
+        pipe = client.pipeline()
+        pipe.incr(key)
+        pipe.expire(key, window_seconds, nx=True)
+        count, _ = pipe.execute()
+        return int(count)
+    except Exception as exc:
+        log.debug("Redis rate-limit %s failed: %s", key, exc)
+        return None
+
+
 def predict_key(state) -> str:
     return (
         f"wp:pred:v1:{state.format}:{state.score}:{state.wickets}:"
