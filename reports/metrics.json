@@ -1,0 +1,669 @@
+{
+  "generated_at": "2026-12-26T04:05:37+00:00",
+  "train_end": "2021-01-01",
+  "calib_end": "2023-01-01",
+  "features": [
+    "runs_required",
+    "balls_remaining",
+    "wickets_remaining",
+    "required_run_rate",
+    "current_run_rate",
+    "rate_gap",
+    "balls_remaining_frac",
+    "wickets_remaining_frac",
+    "log_runs_required",
+    "log_balls_remaining",
+    "runs_required_per_wicket",
+    "balls_per_wicket_left",
+    "target",
+    "is_t20"
+  ],
+  "formats": {
+    "T20": {
+      "format": "T20",
+      "matches": {
+        "train": 2345,
+        "calibration": 1186,
+        "test": 3687
+      },
+      "rows": {
+        "train": 266066,
+        "calibration": 130433,
+        "test": 395753
+      },
+      "date_range": {
+        "train": [
+          "2005-02-17",
+          "2020-12-31"
+        ],
+        "test": [
+          "2023-01-01",
+          "2026-12-21"
+        ]
+      },
+      "baseline_naive_logistic": {
+        "n": 395753,
+        "accuracy": 0.7822404378488603,
+        "log_loss": 0.47808746087605203,
+        "brier": 0.1546527781530446,
+        "auc": 0.8658843683159764,
+        "ece": 0.07196252442561613,
+        "base_rate": 0.4578992452362964
+      },
+      "baseline_base_rate": {
+        "n": 395753,
+        "accuracy": 0.5421007547637037,
+        "log_loss": 0.691249411444707,
+        "brier": 0.24905132113039177,
+        "auc": 0.5,
+        "ece": 0.028701823671418103,
+        "base_rate": 0.4578992452362964
+      },
+      "candidate_logistic_poly2_C0.1_calibration": {
+        "n": 130433,
+        "accuracy": 0.8196085346499735,
+        "log_loss": 0.37872626972308154,
+        "brier": 0.12392746075971384,
+        "auc": 0.9078516081213747,
+        "ece": 0.02195475891441796,
+        "base_rate": 0.45614990071530975
+      },
+      "candidate_logistic_poly2_C0.5_calibration": {
+        "n": 130433,
+        "accuracy": 0.8193171973350303,
+        "log_loss": 0.37948150598836455,
+        "brier": 0.12403746145079629,
+        "auc": 0.9076580874421238,
+        "ece": 0.021802672409640362,
+        "base_rate": 0.45614990071530975
+      },
+      "candidate_logistic_poly2_C2.0_calibration": {
+        "n": 130433,
+        "accuracy": 0.8190641938773163,
+        "log_loss": 0.3798011664781315,
+        "brier": 0.12408176542499384,
+        "auc": 0.9075727724853098,
+        "ece": 0.021487305251506314,
+        "base_rate": 0.45614990071530975
+      },
+      "candidate_logistic_linear_calibration": {
+        "n": 130433,
+        "accuracy": 0.8184585189330921,
+        "log_loss": 0.3809293678701548,
+        "brier": 0.12483542548707588,
+        "auc": 0.9066691184625085,
+        "ece": 0.023723830823268243,
+        "base_rate": 0.45614990071530975
+      },
+      "candidate_hist_gbm_calibration": {
+        "n": 130433,
+        "accuracy": 0.8129154431777235,
+        "log_loss": 0.43188180699272605,
+        "brier": 0.13261701284035185,
+        "auc": 0.8971512274428955,
+        "ece": 0.042395456593723874,
+        "base_rate": 0.45614990071530975
+      },
+      "candidate_logistic_poly2_C0.1_test": {
+        "n": 395753,
+        "accuracy": 0.8283980159341812,
+        "log_loss": 0.3537202520289989,
+        "brier": 0.11596713129666227,
+        "auc": 0.9226279617505082,
+        "ece": 0.041344151684063024,
+        "base_rate": 0.4578992452362964
+      },
+      "candidate_logistic_poly2_C0.5_test": {
+        "n": 395753,
+        "accuracy": 0.8283398988763193,
+        "log_loss": 0.3534855434419467,
+        "brier": 0.11592329248814014,
+        "auc": 0.9227370638172459,
+        "ece": 0.041469091142680936,
+        "base_rate": 0.4578992452362964
+      },
+      "candidate_logistic_poly2_C2.0_test": {
+        "n": 395753,
+        "accuracy": 0.8280366794439966,
+        "log_loss": 0.35329759744562717,
+        "brier": 0.11591007913264012,
+        "auc": 0.9228180547169376,
+        "ece": 0.041200952517668525,
+        "base_rate": 0.4578992452362964
+      },
+      "candidate_logistic_linear_test": {
+        "n": 395753,
+        "accuracy": 0.8272432552627522,
+        "log_loss": 0.3560442143433172,
+        "brier": 0.1170016952517662,
+        "auc": 0.9219418832351178,
+        "ece": 0.045776557929881105,
+        "base_rate": 0.4578992452362964
+      },
+      "candidate_hist_gbm_test": {
+        "n": 395753,
+        "accuracy": 0.8194075597658135,
+        "log_loss": 0.4155029636194711,
+        "brier": 0.1266313318638228,
+        "auc": 0.9105198794647815,
+        "ece": 0.05704110964883413,
+        "base_rate": 0.4578992452362964
+      },
+      "selected_model": "logistic_poly2_C0.1",
+      "calibration": {
+        "used": true,
+        "calib_log_loss_raw": 0.3787262533770803,
+        "calib_log_loss_isotonic": 0.37414537034119344
+      },
+      "test_uncalibrated": {
+        "n": 395753,
+        "accuracy": 0.8283980159341812,
+        "log_loss": 0.3537202520289989,
+        "brier": 0.11596713129666227,
+        "auc": 0.9226279617505082,
+        "ece": 0.041344151684063024,
+        "base_rate": 0.4578992452362964
+      },
+      "test_calibrated": {
+        "n": 395753,
+        "accuracy": 0.8288376841110491,
+        "log_loss": 0.3476097037792856,
+        "brier": 0.11395311888114068,
+        "auc": 0.9225281825817393,
+        "ece": 0.020861640751846513,
+        "base_rate": 0.4578992452362964
+      },
+      "test_phases": {
+        "first_third": {
+          "n": 159653,
+          "accuracy": 0.7612008543528778,
+          "log_loss": 0.45807383525837153,
+          "brier": 0.1537429437706423,
+          "auc": 0.8618940058843441,
+          "ece": 0.037782142729606866,
+          "base_rate": 0.5062917702767877
+        },
+        "middle_third": {
+          "n": 140757,
+          "accuracy": 0.8527462222127496,
+          "log_loss": 0.3142904547060218,
+          "brier": 0.10101782441092275,
+          "auc": 0.938436888894955,
+          "ece": 0.01725869025784315,
+          "base_rate": 0.4686942745298635
+        },
+        "last_third": {
+          "n": 95343,
+          "accuracy": 0.906799660174318,
+          "log_loss": 0.21182613874330897,
+          "brier": 0.06642124271467728,
+          "auc": 0.9704369342322805,
+          "ece": 0.009550497969297916,
+          "base_rate": 0.3609284373262851
+        }
+      },
+      "test_close_states": {
+        "n": 102614,
+        "accuracy": 0.5863137583565595,
+        "log_loss": 0.6720695272886794,
+        "brier": 0.23962064626576215,
+        "auc": 0.6344925006948685,
+        "ece": 0.05728637346514728,
+        "base_rate": 0.4714171555538231
+      },
+      "calibration_table_test": [
+        {
+          "bin_lower": 0.0,
+          "bin_upper": 0.1,
+          "n": 104817,
+          "mean_predicted": 0.0255,
+          "observed": 0.0228
+        },
+        {
+          "bin_lower": 0.1,
+          "bin_upper": 0.2,
+          "n": 35743,
+          "mean_predicted": 0.1698,
+          "observed": 0.151
+        },
+        {
+          "bin_lower": 0.2,
+          "bin_upper": 0.3,
+          "n": 19306,
+          "mean_predicted": 0.2533,
+          "observed": 0.2405
+        },
+        {
+          "bin_lower": 0.3,
+          "bin_upper": 0.4,
+          "n": 26467,
+          "mean_predicted": 0.3673,
+          "observed": 0.3239
+        },
+        {
+          "bin_lower": 0.4,
+          "bin_upper": 0.5,
+          "n": 11789,
+          "mean_predicted": 0.4547,
+          "observed": 0.3954
+        },
+        {
+          "bin_lower": 0.5,
+          "bin_upper": 0.6,
+          "n": 21355,
+          "mean_predicted": 0.5539,
+          "observed": 0.4587
+        },
+        {
+          "bin_lower": 0.6,
+          "bin_upper": 0.7,
+          "n": 43003,
+          "mean_predicted": 0.6358,
+          "observed": 0.5894
+        },
+        {
+          "bin_lower": 0.7,
+          "bin_upper": 0.8,
+          "n": 19732,
+          "mean_predicted": 0.7497,
+          "observed": 0.7133
+        },
+        {
+          "bin_lower": 0.8,
+          "bin_upper": 0.9,
+          "n": 32984,
+          "mean_predicted": 0.8396,
+          "observed": 0.8319
+        },
+        {
+          "bin_lower": 0.9,
+          "bin_upper": 1.0,
+          "n": 80557,
+          "mean_predicted": 0.982,
+          "observed": 0.9794
+        }
+      ],
+      "spot_states": [
+        {
+          "overs": 6,
+          "wickets": 2,
+          "score": 54,
+          "target": 96,
+          "win_probability": 0.9973
+        },
+        {
+          "overs": 6,
+          "wickets": 2,
+          "score": 66,
+          "target": 96,
+          "win_probability": 0.9973
+        },
+        {
+          "overs": 10,
+          "wickets": 3,
+          "score": 54,
+          "target": 96,
+          "win_probability": 0.8775
+        },
+        {
+          "overs": 10,
+          "wickets": 3,
+          "score": 66,
+          "target": 96,
+          "win_probability": 0.9917
+        },
+        {
+          "overs": 15,
+          "wickets": 4,
+          "score": 54,
+          "target": 96,
+          "win_probability": 0.2483
+        },
+        {
+          "overs": 15,
+          "wickets": 4,
+          "score": 66,
+          "target": 96,
+          "win_probability": 0.6274
+        },
+        {
+          "overs": 17,
+          "wickets": 5,
+          "score": 54,
+          "target": 96,
+          "win_probability": 0.0263
+        },
+        {
+          "overs": 17,
+          "wickets": 5,
+          "score": 66,
+          "target": 96,
+          "win_probability": 0.1721
+        }
+      ]
+    },
+    "ODI": {
+      "format": "ODI",
+      "matches": {
+        "train": 1801,
+        "calibration": 288,
+        "test": 686
+      },
+      "rows": {
+        "train": 465736,
+        "calibration": 74066,
+        "test": 169714
+      },
+      "date_range": {
+        "train": [
+          "2002-06-27",
+          "2020-12-02"
+        ],
+        "test": [
+          "2023-01-09",
+          "2026-12-21"
+        ]
+      },
+      "baseline_naive_logistic": {
+        "n": 169714,
+        "accuracy": 0.7649928703583676,
+        "log_loss": 0.4932751221647213,
+        "brier": 0.160621277293927,
+        "auc": 0.8482658977751887,
+        "ece": 0.04187311220944297,
+        "base_rate": 0.48714896826425635
+      },
+      "baseline_base_rate": {
+        "n": 169714,
+        "accuracy": 0.5128510317357436,
+        "log_loss": 0.6928878816815188,
+        "brier": 0.24987035726847517,
+        "auc": 0.5,
+        "ece": 0.005958715058484443,
+        "base_rate": 0.48714896826425635
+      },
+      "candidate_logistic_poly2_C0.1_calibration": {
+        "n": 74066,
+        "accuracy": 0.80289201522966,
+        "log_loss": 0.40131814506044894,
+        "brier": 0.13246571620526068,
+        "auc": 0.8962944435193199,
+        "ece": 0.029441023705851745,
+        "base_rate": 0.5399238516998353
+      },
+      "candidate_logistic_poly2_C0.5_calibration": {
+        "n": 74066,
+        "accuracy": 0.8029055167013205,
+        "log_loss": 0.4006593815899675,
+        "brier": 0.13219966921099746,
+        "auc": 0.8966685649578846,
+        "ece": 0.029453975726910504,
+        "base_rate": 0.5399238516998353
+      },
+      "candidate_logistic_poly2_C2.0_calibration": {
+        "n": 74066,
+        "accuracy": 0.8030000270029434,
+        "log_loss": 0.40069207499869774,
+        "brier": 0.13219215836893033,
+        "auc": 0.896653342229794,
+        "ece": 0.029284596633744765,
+        "base_rate": 0.5399238516998353
+      },
+      "candidate_logistic_linear_calibration": {
+        "n": 74066,
+        "accuracy": 0.8025409769664893,
+        "log_loss": 0.40577849059755816,
+        "brier": 0.13367049474608828,
+        "auc": 0.8947493395534587,
+        "ece": 0.03144296542390303,
+        "base_rate": 0.5399238516998353
+      },
+      "candidate_hist_gbm_calibration": {
+        "n": 74066,
+        "accuracy": 0.7800340237085842,
+        "log_loss": 0.46287744731917824,
+        "brier": 0.15106875319093888,
+        "auc": 0.8759636877026511,
+        "ece": 0.07342437161724912,
+        "base_rate": 0.5399238516998353
+      },
+      "candidate_logistic_poly2_C0.1_test": {
+        "n": 169714,
+        "accuracy": 0.8097092756048411,
+        "log_loss": 0.3859849131724809,
+        "brier": 0.12649389468855451,
+        "auc": 0.9054917284787284,
+        "ece": 0.03291953975272312,
+        "base_rate": 0.48714896826425635
+      },
+      "candidate_logistic_poly2_C0.5_test": {
+        "n": 169714,
+        "accuracy": 0.8096444606809102,
+        "log_loss": 0.3868458052991522,
+        "brier": 0.12664656234442007,
+        "auc": 0.9053145638449249,
+        "ece": 0.0336347470914398,
+        "base_rate": 0.48714896826425635
+      },
+      "candidate_logistic_poly2_C2.0_test": {
+        "n": 169714,
+        "accuracy": 0.8095501844279199,
+        "log_loss": 0.3869144726771013,
+        "brier": 0.12666867249755398,
+        "auc": 0.9052775616612612,
+        "ece": 0.033666084364753976,
+        "base_rate": 0.48714896826425635
+      },
+      "candidate_logistic_linear_test": {
+        "n": 169714,
+        "accuracy": 0.8094146623142463,
+        "log_loss": 0.3857860039021361,
+        "brier": 0.12639625309600422,
+        "auc": 0.9059185711368631,
+        "ece": 0.03382739672421182,
+        "base_rate": 0.48714896826425635
+      },
+      "candidate_hist_gbm_test": {
+        "n": 169714,
+        "accuracy": 0.7970585809067019,
+        "log_loss": 0.4453112006219539,
+        "brier": 0.1421897639538944,
+        "auc": 0.8914299359231785,
+        "ece": 0.07434248851072858,
+        "base_rate": 0.48714896826425635
+      },
+      "selected_model": "logistic_poly2_C0.5",
+      "calibration": {
+        "used": true,
+        "calib_log_loss_raw": 0.4006593766420309,
+        "calib_log_loss_isotonic": 0.3911458446233174
+      },
+      "test_uncalibrated": {
+        "n": 169714,
+        "accuracy": 0.8096444606809102,
+        "log_loss": 0.3868458052991522,
+        "brier": 0.12664656234442007,
+        "auc": 0.9053145638449249,
+        "ece": 0.0336347470914398,
+        "base_rate": 0.48714896826425635
+      },
+      "test_calibrated": {
+        "n": 169714,
+        "accuracy": 0.8104988392236351,
+        "log_loss": 0.3930774781731078,
+        "brier": 0.12574228268896734,
+        "auc": 0.9048706590286216,
+        "ece": 0.020028353273179058,
+        "base_rate": 0.48714896826425635
+      },
+      "test_phases": {
+        "first_third": {
+          "n": 71237,
+          "accuracy": 0.7517161025871387,
+          "log_loss": 0.47396317526299636,
+          "brier": 0.156526424049018,
+          "auc": 0.8531106696231725,
+          "ece": 0.035762319188113845,
+          "base_rate": 0.5075733116217696
+        },
+        "middle_third": {
+          "n": 62612,
+          "accuracy": 0.8323644029898422,
+          "log_loss": 0.36964377163680306,
+          "brier": 0.11543272786841534,
+          "auc": 0.919018071021934,
+          "ece": 0.019637610937430303,
+          "base_rate": 0.4829904810579442
+        },
+        "last_third": {
+          "n": 35865,
+          "accuracy": 0.8890840652446675,
+          "log_loss": 0.27332777316986534,
+          "brier": 0.08259525824615316,
+          "auc": 0.9568734393204817,
+          "ece": 0.024076096154832208,
+          "base_rate": 0.45384079185835774
+        }
+      },
+      "test_close_states": {
+        "n": 51518,
+        "accuracy": 0.5887068597383439,
+        "log_loss": 0.6710834374523982,
+        "brier": 0.2391518392792786,
+        "auc": 0.622755299539947,
+        "ece": 0.03535287072249992,
+        "base_rate": 0.4631779183974533
+      },
+      "calibration_table_test": [
+        {
+          "bin_lower": 0.0,
+          "bin_upper": 0.1,
+          "n": 33341,
+          "mean_predicted": 0.028,
+          "observed": 0.0307
+        },
+        {
+          "bin_lower": 0.1,
+          "bin_upper": 0.2,
+          "n": 10839,
+          "mean_predicted": 0.1444,
+          "observed": 0.1393
+        },
+        {
+          "bin_lower": 0.2,
+          "bin_upper": 0.3,
+          "n": 15402,
+          "mean_predicted": 0.231,
+          "observed": 0.1982
+        },
+        {
+          "bin_lower": 0.3,
+          "bin_upper": 0.4,
+          "n": 10252,
+          "mean_predicted": 0.3518,
+          "observed": 0.2979
+        },
+        {
+          "bin_lower": 0.4,
+          "bin_upper": 0.5,
+          "n": 20225,
+          "mean_predicted": 0.4467,
+          "observed": 0.4426
+        },
+        {
+          "bin_lower": 0.5,
+          "bin_upper": 0.6,
+          "n": 8432,
+          "mean_predicted": 0.5671,
+          "observed": 0.5152
+        },
+        {
+          "bin_lower": 0.6,
+          "bin_upper": 0.7,
+          "n": 12609,
+          "mean_predicted": 0.6551,
+          "observed": 0.5958
+        },
+        {
+          "bin_lower": 0.7,
+          "bin_upper": 0.8,
+          "n": 6580,
+          "mean_predicted": 0.7388,
+          "observed": 0.6871
+        },
+        {
+          "bin_lower": 0.8,
+          "bin_upper": 0.9,
+          "n": 11049,
+          "mean_predicted": 0.8559,
+          "observed": 0.8125
+        },
+        {
+          "bin_lower": 0.9,
+          "bin_upper": 1.0,
+          "n": 40985,
+          "mean_predicted": 0.972,
+          "observed": 0.9694
+        }
+      ],
+      "spot_states": [
+        {
+          "overs": 10,
+          "wickets": 2,
+          "score": 135,
+          "target": 240,
+          "win_probability": 1.0
+        },
+        {
+          "overs": 10,
+          "wickets": 2,
+          "score": 165,
+          "target": 240,
+          "win_probability": 1.0
+        },
+        {
+          "overs": 25,
+          "wickets": 3,
+          "score": 135,
+          "target": 240,
+          "win_probability": 0.9047
+        },
+        {
+          "overs": 25,
+          "wickets": 3,
+          "score": 165,
+          "target": 240,
+          "win_probability": 1.0
+        },
+        {
+          "overs": 35,
+          "wickets": 4,
+          "score": 135,
+          "target": 240,
+          "win_probability": 0.3987
+        },
+        {
+          "overs": 35,
+          "wickets": 4,
+          "score": 165,
+          "target": 240,
+          "win_probability": 0.8457
+        },
+        {
+          "overs": 42,
+          "wickets": 5,
+          "score": 135,
+          "target": 240,
+          "win_probability": 0.0126
+        },
+        {
+          "overs": 42,
+          "wickets": 5,
+          "score": 165,
+          "target": 240,
+          "win_probability": 0.2199
+        }
+      ]
+    }
+  }
+}

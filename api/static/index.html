@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Chase win probability</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: #0b1220; color: #e6edf7; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
+  .card { width: min(560px, 100%); background: #111a2c; border: 1px solid #1f2c44; border-radius: 16px; padding: 24px; }
+  h1 { font-size: 18px; margin: 0 0 4px; font-weight: 600; }
+  p.sub { margin: 0 0 20px; color: #8fa3c0; font-size: 13px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+  .tabs button { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #26364f; background: transparent;
+                 color: #c8d5e8; font-size: 14px; cursor: pointer; }
+  .tabs button.active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+  .prob { font-size: 52px; font-weight: 700; letter-spacing: -1px; line-height: 1; }
+  .prob span { font-size: 20px; color: #8fa3c0; font-weight: 500; }
+  .bar { height: 10px; border-radius: 999px; background: #1f2c44; overflow: hidden; margin: 12px 0 20px; }
+  .bar div { height: 100%; background: linear-gradient(90deg, #f97316, #22c55e); transition: width .25s ease; }
+  label { display: block; font-size: 13px; color: #9fb2cc; margin: 14px 0 6px; }
+  label b { color: #e6edf7; font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: #3b82f6; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .meta { margin-top: 18px; font-size: 12px; color: #7f93b0; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Chase win probability</h1>
+  <p class="sub">Calibrated model trained on Cricsheet ball-by-ball data. Pick a state.</p>
+  <div class="tabs">
+    <button id="t20" class="active">T20</button>
+    <button id="odi">ODI</button>
+  </div>
+  <div class="prob"><span id="pct">--</span><span>%</span></div>
+  <div class="bar"><div id="fill" style="width:0%"></div></div>
+  <div class="row">
+    <div><label>Score <b id="v-score">90</b></label><input id="score" type="range" min="0" max="260" value="90" /></div>
+    <div><label>Wickets lost <b id="v-wkts">3</b></label><input id="wkts" type="range" min="0" max="9" value="3" /></div>
+  </div>
+  <div class="row">
+    <div><label>Overs bowled <b id="v-overs">10.0</b></label><input id="overs" type="range" min="0" max="120" value="60" /></div>
+    <div><label>Target <b id="v-target">180</b></label><input id="target" type="range" min="1" max="400" value="180" /></div>
+  </div>
+  <div class="meta"><span id="rr">required run rate: --</span><span id="crr">current run rate: --</span></div>
+</div>
+<script>
+const fmt = { name: "T20" };
+const els = id => document.getElementById(id);
+const state = { score: 90, wickets: 3, ballsBowled: 60, target: 180 };
+
+function oversLabel(b) { return Math.floor(b / 6) + "." + (b % 6); }
+function sync() {
+  els("v-score").textContent = state.score;
+  els("v-wkts").textContent = state.wickets;
+  els("v-overs").textContent = oversLabel(state.ballsBowled);
+  els("v-target").textContent = state.target;
+}
+async function ask() {
+  const body = {
+    format: fmt.name, innings: 2, score: state.score, wickets: state.wickets,
+    overs: Number(oversLabel(state.ballsBowled)), target: state.target,
+  };
+  const r = await fetch("/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { els("pct").textContent = "--"; return; }
+  const d = await r.json();
+  const pct = Math.round(d.win_probability * 1000) / 10;
+  els("pct").textContent = pct;
+  els("fill").style.width = pct + "%";
+  els("rr").textContent = "required run rate: " + d.required_run_rate.toFixed(2);
+  els("crr").textContent = "current run rate: " + d.current_run_rate.toFixed(2);
+}
+function bind(id, key) {
+  els(id).addEventListener("input", e => {
+    state[key] = Number(e.target.value);
+    if (key === "target") els("score").max = state.target + 40;
+    sync(); ask();
+  });
+}
+bind("score", "score"); bind("wkts", "wickets"); bind("overs", "ballsBowled"); bind("target", "target");
+function setFormat(name) {
+  fmt.name = name;
+  const per = name === "T20" ? 20 : 50;
+  els("overs").max = per * 6;
+  if (state.ballsBowled > per * 6) state.ballsBowled = per * 3;
+  els("overs").value = state.ballsBowled;
+  state.target = name === "T20" ? 180 : 300;
+  els("target").value = state.target;
+  els("score").max = state.target + 40;
+  els("t20").classList.toggle("active", name === "T20");
+  els("odi").classList.toggle("active", name === "ODI");
+  sync(); ask();
+}
+els("t20").onclick = () => setFormat("T20");
+els("odi").onclick = () => setFormat("ODI");
+sync(); ask();
+</script>
+</body>
+</html>

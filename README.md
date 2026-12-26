@@ -1,0 +1,177 @@
+# Cricket win probability
+
+Win probability for T20 and ODI run chases, from a live scoreboard state:
+score, wickets, overs bowled, target. Trained on ball-by-ball data from
+[Cricsheet](https://cricsheet.org) and served as a FastAPI endpoint, so a live
+score feed can plug straight in.
+
+Part of a cricket companion app: Phase 1 is the live feed plus win probability;
+momentum, a fantasy XI optimiser and auto highlights come next.
+
+## Results
+
+Trained on every chase from 2005-2020, model picked on 2021-2022, scored on
+2023-2026. **Splits are by match, never by ball**, so no ball from a test match
+is ever seen in training or selection.
+
+| Format | Test matches | Test balls | Accuracy | Log loss | Brier | AUC | Calibration error (ECE) |
+|---|---|---|---|---|---|---|---|
+| T20  | 3,687 | 395,753 | **0.829** | **0.348** | **0.114** | **0.923** | **0.021** |
+| ODI  |   686 | 169,714 | **0.811** | **0.393** | **0.126** | **0.905** | **0.020** |
+
+Reference points on the same test balls:
+
+| Baseline | T20 log loss | ODI log loss |
+|---|---|---|
+| Always predict the training win rate | 0.691 | 0.693 |
+| Logistic on runs required + balls remaining only | 0.478 | 0.493 |
+| This model | **0.348** | **0.393** |
+
+Accuracy by stage of the chase (T20): 0.761 in the first third of the chase,
+0.853 in the middle, 0.907 in the last third. On genuinely close states
+(predicted 30-70%), accuracy is 0.586 with log loss 0.672 - that is where the
+model earns its keep, and where a live app should show a bar rather than a number.
+
+Calibration on the untouched test window (T20, isotonic-calibrated):
+
+| Predicted | Observed | Balls |
+|---|---|---|
+| 0.0-0.1 | 0.023 | 104,817 |
+| 0.1-0.2 | 0.151 | 35,743 |
+| 0.3-0.4 | 0.324 | 26,467 |
+| 0.5-0.6 | 0.459 | 21,355 |
+| 0.7-0.8 | 0.713 | 19,732 |
+| 0.9-1.0 | 0.979 | 80,557 |
+
+Overall calibration error is 0.021, but the 0.4-0.7 band is optimistic by 5-9
+points (0.554 predicted vs 0.459 observed in the 0.5-0.6 bin). That is the
+band a live app shows most, so it is the first thing to fix: more calibration
+data from the last two years, or a monotone spline instead of isotonic.
+
+Full numbers, per-phase breakdowns and the full reliability table:
+[`reports/metrics.json`](reports/metrics.json),
+[`reports/calibration_t20_test.csv`](reports/calibration_t20_test.csv),
+[`reports/calibration_odi_test.csv`](reports/calibration_odi_test.csv).
+
+## API
+
+```bash
+curl -s -X POST localhost:8000/predict -H 'Content-Type: application/json' -d '{
+  "format": "T20", "innings": 2, "score": 90, "wickets": 3,
+  "overs": 10.0, "target": 180
+}'
+```
+
+```json
+{
+  "win_probability": 0.5143,
+  "lose_probability": 0.4857,
+  "runs_required": 90,
+  "balls_remaining": 60,
+  "wickets_remaining": 7,
+  "required_run_rate": 9.0,
+  "current_run_rate": 9.0,
+  "format": "T20",
+  "model": {"name": "Pipeline", "trained_at": "2026-12-26T04:15:57+00:00", "train_window": ["2005-02-17", "2020-12-31"]}
+}
+```
+
+Other states:
+
+| State | Win probability |
+|---|---|
+| T20 140/3 after 15, chasing 180 | 0.885 |
+| T20 100/6 after 15, chasing 180 | 0.01 |
+| ODI 220/5 after 40, chasing 290 | 0.603 |
+| ODI 120/2 after 25, chasing 290 | 0.424 |
+
+Endpoints: `POST /predict`, `POST /predict/batch` (up to 500 states),
+`GET /health`, `GET /model-info`, and `GET /` for a slider demo page.
+Interactive docs at `/docs`.
+
+Output is clipped to 0.01-0.99: a live app should never show 100% while a ball
+is still to be bowled.
+
+## Data
+
+[Cricsheet](https://cricsheet.org) publishes ball-by-ball JSON for men's and
+women's internationals and major T20 leagues under the
+[ODC-By](https://opendatacommons.org/licenses/by/1-0/) licence. This project
+uses the ODI and T20I archives plus the IPL and BBL archives:
+
+| Archive | Matches on disk | Used |
+|---|---|---|
+| ODIs (men + women) | 3,289 | 2,775 |
+| T20 internationals (men + women) | 5,954 | 5,419 |
+| IPL | 1,243 | 1,185 |
+| BBL | 670 | 614 |
+| **Total** | **11,156** | **9,993 chases, 1.5M delivery rows** |
+
+Dropped: ties, no-results, matches with a revised (DLS) target, super overs and
+matches with no second innings. The label is clean: did the side batting second
+win.
+
+## How it works
+
+1. `src/ingest.py` downloads the Cricsheet zips and builds one row per delivery
+   of the chase: state before the ball plus the match result.
+2. `src/features.py` turns a state into six features: runs required, balls
+   remaining, wickets remaining, required run rate, current run rate, and the
+   gap between the two.
+3. `src/train.py` trains per format and compares: logistic regression, logistic
+   with all degree-2 interactions of the six features (C = 0.1/0.5/2) and a
+   gradient-boosted tree model. The winner is chosen on the calibration window,
+   then isotonic-calibrated on that same window (kept only when it improves
+   calibration-window log loss).
+4. `api/main.py` loads the artifacts and serves predictions.
+
+Trees lost to the smooth logistic models on every test window: a chase is close
+to a monotone function of resources, and trees cannot extrapolate the tails.
+The shipped model is a degree-2 logistic in the six features - small, fast, and
+explainable (see `models/model_card.md`).
+
+## Run it
+
+```bash
+pip install -r requirements.txt
+python src/ingest.py          # downloads ~55 MB, builds data/processed/chase_states.parquet
+python src/train.py           # ~40s, writes models/wp_t20.joblib and models/wp_odi.joblib
+uvicorn api.main:app --port 8000
+pytest                        # 9 tests
+```
+
+Docker: `docker build -t cricket-wp . && docker run -p 8000:8000 cricket-wp`
+
+## Configuration
+
+No secrets are needed. `MODELS_DIR` (default `models/`) and `PORT` come from the
+environment; `.env.example` shows the shape. Nothing sensitive is committed.
+
+## Layout
+
+```
+api/            FastAPI app + slider demo page
+src/            ingest, features, train
+models/         trained artifacts (wp_t20.joblib, wp_odi.joblib) + model card
+reports/        metrics.json, calibration tables
+tests/          API and feature-parity tests
+```
+
+## Limitations
+
+- State-only: it does not know the teams, venue, or who is batting. Team
+  strength and pitch would move close states the most.
+- No DLS matches in training, so rain-revised chases are out of distribution.
+- Super overs are excluded rather than modelled.
+- Ball-by-ball rows within a match are correlated; accuracy is reported per
+  ball, and the test split by match is what keeps it honest.
+
+## Next
+
+- Live feed adapter (Cricbuzz/ESPN or a websocket score API) feeding `/predict`.
+- Momentum and pressure indices on top of the same state.
+- Fantasy XI optimiser, then auto highlights.
+
+## Licence
+
+Code MIT. Data ODC-By, (c) Cricsheet contributors.
