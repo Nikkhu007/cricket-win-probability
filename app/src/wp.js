@@ -1,0 +1,59 @@
+// Loads the quantised win-probability tables and answers lookups.
+// Table layout (see tools/export_lookup.py):
+//   (((t_idx*nR)+r_idx)*nB+(balls_remaining-1))*10+wickets
+
+const cache = {};
+
+async function inflate(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`failed to load ${url}`);
+  if (!res.body || !("DecompressionStream" in window)) {
+    throw new Error("this browser cannot inflate the model tables");
+  }
+  const stream = res.body.pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+export async function loadModels(base = "./") {
+  if (cache.manifest) return cache;
+  const manifest = await fetch(`${base}data/manifest.json`).then((r) => r.json());
+  cache.manifest = manifest;
+  cache.tables = {};
+  await Promise.all(
+    manifest.tables.map(async (t) => {
+      const bytes = await inflate(`${base}data/wp_${t.format.toLowerCase()}.bin.gz`);
+      cache.tables[t.format] = { ...t, bytes, nR: Math.floor(t.max_runs / t.run_step) + 1 };
+    })
+  );
+  return cache;
+}
+
+export function lookup(format, { runsRequired, ballsRemaining, wickets, target }) {
+  const t = cache.tables?.[format];
+  if (!t) return null;
+  const { bytes, targets, run_step: step, balls: nB, max_runs: maxRuns, nR } = t;
+  const rr = Math.min(Math.max(runsRequired, 0), maxRuns);
+  const br = Math.min(Math.max(ballsRemaining, 1), nB);
+  const wk = Math.min(Math.max(Math.round(wickets), 0), 9);
+
+  const ti = clampIndex((target - targets[0]) / (targets[1] - targets[0]), targets.length);
+  const ri = clampIndex(rr / step, nR);
+  const bi = clampIndex(br - 1, nB);
+
+  const t0 = Math.floor(ti), t1 = Math.min(t0 + 1, targets.length - 1), ft = ti - t0;
+  const r0 = Math.floor(ri), r1 = Math.min(r0 + 1, nR - 1), fr = ri - r0;
+  const b0 = Math.floor(bi), b1 = Math.min(b0 + 1, nB - 1), fb = bi - b0;
+
+  const at = (tt, rr2, bb) => bytes[(((tt * nR + rr2) * nB + bb) * 10) + wk] / 255;
+  const c00 = at(t0, r0, b0) * (1 - fr) + at(t0, r1, b0) * fr;
+  const c01 = at(t0, r0, b1) * (1 - fr) + at(t0, r1, b1) * fr;
+  const c10 = at(t1, r0, b0) * (1 - fr) + at(t1, r1, b0) * fr;
+  const c11 = at(t1, r0, b1) * (1 - fr) + at(t1, r1, b1) * fr;
+  const low = c00 * (1 - fb) + c01 * fb;
+  const high = c10 * (1 - fb) + c11 * fb;
+  return Math.min(0.99, Math.max(0.01, low * (1 - ft) + high * ft));
+}
+
+function clampIndex(v, n) {
+  return Math.min(Math.max(v, 0), n - 1);
+}

@@ -18,3 +18,9 @@ venv/
 
 # os
 .DS_Store
+
+# frontend build + generated assets
+app/node_modules/
+app/dist/
+public/data/
+dl.html

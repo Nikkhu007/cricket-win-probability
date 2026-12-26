@@ -92,6 +92,33 @@ Interactive docs at `/docs`.
 Output is clipped to 0.01-0.99: a live app should never show 100% while a ball
 is still to be bowled.
 
+## Static app (Cloudflare Pages)
+
+**Live: https://cricket-win-probability-dyk.pages.dev**
+
+A mobile-first React app that runs the model entirely in the browser. No server,
+no API keys, no database.
+
+- The model ships as two gzipped lookup tables: T20 91 KB, ODI 361 KB
+  (452 KB total, inflated with `DecompressionStream`). Axes: target (step 20),
+  runs required (step 4), every ball, wickets 0-9, with linear interpolation
+  between cells. Checked against the Python model over a spread of states: max
+  difference 0.022, most states within 0.002.
+- Replay data is static and per match: an 8.5 KB index of 60 recent chases and
+  one ~1 KB JSON per match, fetched only when picked.
+- Screens: match picker with a ball slider, momentum strip for the last five
+  overs, and the win-probability curve across the whole chase. A "set state"
+  mode takes runs needed, balls left, wickets and target by hand.
+
+```bash
+python tools/export_lookup.py     # writes public/data/wp_*.bin.gz + manifest.json
+python tools/export_matches.py    # writes public/data/matches/*
+cd app && npm install && npm run build   # builds app/dist
+```
+
+Deploy is a direct upload of `app/dist` to Cloudflare Pages (no build step on
+their side).
+
 ## Database (Supabase Postgres)
 
 The model artifact stays a local file; the historical ball-by-ball data lives in
