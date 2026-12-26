@@ -78,3 +78,7 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.2px; }
 .pick-proj { color: #93c5fd; }
 .pick-actual { color: #86efac; }
 .pick-why { font-size: 11px; color: #6b7f9c; margin-top: 4px; line-height: 1.35; }
+
+.moments { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--text); }
+.moments li { margin-bottom: 6px; }
+.moments li.muted { color: #6b7f9c; font-size: 12px; }

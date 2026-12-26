@@ -244,6 +244,9 @@ export default function App() {
           <Section title={inFirst ? "Projection across the first innings" : "Win probability across the chase"}>
             <Curve values={curve} index={i} />
           </Section>
+          <Section title="Moments">
+            <Moments phase={phase} curve={curve} inFirst={inFirst} />
+          </Section>
           <p className="muted small">
             {inFirst
               ? `Final total was ${match.firstInnings.finalTotal} · target ${match.target} · ${resultLabel(match).toLowerCase()}`
@@ -377,6 +380,45 @@ function Curve({ values, index }) {
       <line x1={mx} y1="0" x2={mx} y2={h} stroke="#64748b" strokeWidth="1" strokeDasharray="3 3" />
       <circle cx={mx} cy={my} r="3.5" fill="#22c55e" />
     </svg>
+  );
+}
+
+// Highlights from the ball-by-ball we already have: the over that swung the
+// match, wicket clusters and the biggest scoring over. Text, not video.
+function Moments({ phase, curve, inFirst }) {
+  const overs = [];
+  const n = phase.score.length;
+  for (let o = 0; o * 6 < n; o++) {
+    const start = o * 6;
+    const end = Math.min(start + 6, n) - 1;
+    if (end < start) continue;
+    const runs = phase.score[end] - (start === 0 ? 0 : phase.score[start - 1]);
+    const wkts = phase.wickets[end] - (start === 0 ? 0 : phase.wickets[start - 1]);
+    const swing = Math.abs((curve[end] ?? 0) - (curve[start] ?? 0));
+    overs.push({ over: o + 1, runs, wkts, swing });
+  }
+  if (!overs.length) return <p className="muted small">No overs yet.</p>;
+  const biggestSwing = overs.reduce((a, b) => (b.swing > a.swing ? b : a));
+  const bestOver = overs.reduce((a, b) => (b.runs > a.runs ? b : a));
+  const clusters = overs.filter((o) => o.wkts >= 2).slice(0, 2);
+  const lines = [
+    `Over ${biggestSwing.over} moved the number most: ${(biggestSwing.swing * 100).toFixed(0)} points in six balls.`,
+    `Over ${bestOver.over} was the biggest: ${bestOver.runs} runs.`,
+  ];
+  if (clusters.length) {
+    lines.push(
+      clusters.map((c) => `Over ${c.over} took ${c.wkts} wickets.`).join(" ")
+    );
+  }
+  return (
+    <ul className="moments">
+      {lines.map((l, k) => (
+        <li key={k}>{l}</li>
+      ))}
+      <li className="muted">
+        Built from the ball-by-ball, so it is text and numbers only, no video.
+      </li>
+    </ul>
   );
 }
 

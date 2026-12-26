@@ -326,6 +326,71 @@ def predict_lineup(df, team, date, played, lookback=8, proj=None, roles=None, hi
     return xi[:11], conf
 
 
+def h2h_index(path="data/processed/h2h_all.parquet"):
+    """(batter, bowler) -> arrays of date, balls, runs, outs, sorted by date."""
+    import os
+    if not os.path.exists(path):
+        return {}
+    h = pd.read_parquet(path)
+    h["date"] = pd.to_datetime(h["date"], errors="coerce")
+    h = h.dropna(subset=["date"]).sort_values("date")
+    out = {}
+    for (bat, bowl), rows in h.groupby(["batter", "bowler"]):
+        out[(bat, bowl)] = (
+            rows["date"].to_numpy(),
+            rows["balls"].to_numpy(dtype=float),
+            rows["runs"].to_numpy(dtype=float),
+            rows["outs"].to_numpy(dtype=float),
+        )
+    return out
+
+
+def h2h_factors(h2h, batters, bowlers_by_side, side_of, stats, match_date,
+                min_pair_balls=12, min_total_balls=30, k=20.0):
+    """Matchup multiplier per batter from his record against the attack he faces.
+
+    Each opposing bowler is weighted by how often he bowls; pairs under
+    min_pair_balls are ignored, and the batter needs min_total_balls of history
+    against this attack before any factor is applied. Shrunk with k=20 balls,
+    clipped to 0.85-1.15.
+    """
+    md = np.datetime64(match_date)
+    out = {}
+    for bat in batters:
+        side = side_of.get(bat)
+        opp = [b for b in batters if side_of.get(b) != side and stats.get(b, {}).get("bowl_share", 0) > 0.2]
+        if not opp:
+            continue
+        weights = np.array([max(stats.get(b, {}).get("bowl_share", 0.0), 0.05) for b in opp])
+        weights = weights / weights.sum()
+        balls_tot = runs_tot = outs_tot = 0.0
+        per_bowler = []
+        for bowler, w in zip(opp, weights):
+            entry = h2h.get((bat, bowler))
+            if entry is None:
+                per_bowler.append((w, 0.0, 0.0, 0.0))
+                continue
+            dates, balls, runs, outs = entry
+            mask = dates < md
+            b = float(balls[mask].sum())
+            r = float(runs[mask].sum())
+            o = float(outs[mask].sum())
+            per_bowler.append((w, b, r, o))
+            if b >= min_pair_balls:
+                balls_tot += b
+                runs_tot += r
+                outs_tot += o
+        if balls_tot < min_total_balls:
+            continue
+        # shrunk runs-per-ball against this attack, compared with a par 1.25
+        base = 1.25
+        shrunk = (runs_tot + k * base) / (balls_tot + k)
+        f = float(min(max(shrunk / base, 0.85), 1.15))
+        if abs(f - 1.0) > 1e-6:
+            out[bat] = f
+    return out
+
+
 def match_roles(players, stats):
     """Roles for one match's squad, forced into a shape a legal XI can meet.
 
@@ -512,7 +577,7 @@ def random_legal(pool, teams, roles, rng, tries=200):
     return None
 
 
-def backtest(df, since, limit=0, seed=7, lineups=False):
+def backtest(df, since, limit=0, seed=7, lineups=False, use_h2h=True):
     roles = infer_roles(df)
     matches = (
         df[(df["date"] >= since) & (df["date"] < pd.Timestamp("2027-01-01"))]
@@ -526,6 +591,7 @@ def backtest(df, since, limit=0, seed=7, lineups=False):
     idx = index_players(df)
     stats = player_stats(df)
     vfac = venue_factors(df)
+    h2h = h2h_index() if use_h2h else {}
     played = played_map(df) if lineups else {}
     hist_index = team_history(df, played) if lineups else None
     pre = df[df["date"] < pd.Timestamp(since)]
@@ -592,6 +658,11 @@ def backtest(df, since, limit=0, seed=7, lineups=False):
             actual = {p: actual.get(p, 0.0) for p in pool_players}
             lineup_conf = float(np.mean(confs)) if confs else 0.0
             lineup_hit = float(np.mean([1.0 if actual.get(p, 0.0) > 0 else 0.0 for p in pool_players]))
+        side_of = dict(zip(sub["player"], sub["team"]))
+        fac = h2h_factors(h2h, list(actual), None, side_of, stats, m["date"])
+        for p, f in fac.items():
+            if p in proj:
+                proj[p] *= f
         mroles = match_roles(list(actual), stats)
         prices = price_map(proj)
         xi = optimize(proj, teams, mroles, rng=rng, tries=60)
@@ -632,6 +703,7 @@ def backtest(df, since, limit=0, seed=7, lineups=False):
                 "cost_free": cost_free,
                 "cost_budget": cost_budget,
                 "venue_covered": bool(venue and any((p, venue) in vfac for p in actual)),
+                "h2h_applied": len(fac),
                 "lineup_conf": lineup_conf if lineups else float("nan"),
                 "lineup_hit": lineup_hit if lineups else float("nan"),
                 "random_points": float(np.mean([sum(actual[p] for p in x) for x in rnd])),
@@ -654,6 +726,7 @@ def main():
     ap.add_argument("--out", default="reports/fantasy_backtest.json")
     ap.add_argument("--xi", default="")
     ap.add_argument("--lineups", action="store_true")
+    ap.add_argument("--no-h2h", action="store_true")
     args = ap.parse_args()
 
     paths = [
@@ -665,7 +738,9 @@ def main():
     print(f"loaded {len(df):,} player-innings from {df['match_id'].nunique():,} matches")
 
     if args.backtest:
-        res, roles = backtest(df, pd.Timestamp(args.since), limit=args.limit, lineups=args.lineups)
+        res, roles = backtest(
+            df, pd.Timestamp(args.since), limit=args.limit, lineups=args.lineups, use_h2h=not args.no_h2h
+        )
         if res.empty:
             print("no matches backtested")
             return
@@ -700,6 +775,11 @@ def main():
                     "random_c": float(g["random_captain_points"].mean()),
                 }
                 for k, g in res.groupby(res["date"].dt.year)
+            },
+            "h2h": {
+                "players_adjusted_per_match": float(res["h2h_applied"].mean()),
+                "matches_with_any_adjustment": float((res["h2h_applied"] > 0).mean()),
+                "rule": "12+ balls vs an individual bowler, 30+ balls across the attack, shrunk k=20, clipped 0.85-1.15",
             },
             "venue": {
                 "players_with_venue_factor": int(res.attrs.get("venue_cov", 0)),

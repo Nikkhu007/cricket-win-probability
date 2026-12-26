@@ -274,3 +274,17 @@ tests/          API and feature-parity tests
 ## Licence
 
 Code MIT. Data ODC-By, (c) Cricsheet contributors.
+
+## Deliberately out of scope
+
+Two fantasy features are left out on purpose, because they need something this
+project does not have and will not pay for:
+
+- **Live per-player fantasy points.** The live feed (cricketdata.org) returns a
+  team score and overs, not a scorecard, so there is no per-player points source
+  during a match. Doing it needs a provider with a scorecard endpoint, which is a
+  paid tier.
+- **Real credit prices.** Dream11 publishes player prices only inside its own
+  app, and scraping it would break their terms. The app's credit budget uses a
+  labelled proxy derived from projected points instead, which makes the 100-credit
+  constraint real but weak.

@@ -57,3 +57,20 @@ Report: `reports/fantasy_lineups.json`.
 - Real credit prices: no legitimate public source; the proxy stays labelled.
 - Live per-player fantasy points: the live feed returns team score, not a
   scorecard, so per-player points during a match are not available from it.
+
+## Fantasy XI + batter-vs-bowler matchups (v2.5, not kept)
+Head-to-head table built from the ball-by-ball: 237,293 batter-bowler pairs,
+5,639 with 30+ balls, 1,616 players appearing in one. Applied as a multiplier
+when a batter had 12+ balls against an individual bowler and 30+ across the
+attack (2.5 players adjusted per match, 52.7% of matches touched).
+Same 1,182-match sample: 650.5 without matchups, 649.9 with them. No gain, so it
+is off by default (`--no-h2h` is the default path; the code is kept for a later
+retry with better weighting).
+Report: `reports/fantasy_h2h_1200.json` against `reports/fantasy_base_1200.json`.
+
+## Highlights and PWA (v3.0, 2026-12-26)
+Match moments computed in the browser from the existing ball-by-ball: the over
+that moved the number most, the biggest scoring over, wicket clusters. Text and
+numbers only, no video, and the UI says so. PWA shell with manifest, icons and a
+service worker that is network-first for navigations (an earlier cache-first
+worker served stale pages) and cache-first only for hashed assets.

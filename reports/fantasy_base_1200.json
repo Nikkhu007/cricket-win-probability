@@ -1,0 +1,84 @@
+{
+  "matches": 1182,
+  "since": "2023-01-01",
+  "xi_mean": 650.5059221658206,
+  "random_mean": 543.3168866328257,
+  "oracle_mean": 889.5448392554991,
+  "lift_vs_random": 107.18903553299492,
+  "beat_random_rate": 0.8485617597292724,
+  "xi_pct_of_oracle": 0.7312795189844042,
+  "captain": {
+    "xi_with_multipliers": 773.3616751269036,
+    "xi_without_multipliers": 650.5059221658206,
+    "random_captain": 739.2463197969543,
+    "oracle_captain": 876.0647208121827,
+    "gain_vs_no_multiplier": 122.855752961083,
+    "gain_vs_random_captain": 34.11535532994935,
+    "share_of_oracle_captain": 0.8827677416457712,
+    "beat_random_captain_rate": 0.6734348561759729
+  },
+  "by_season": {
+    "2025": {
+      "matches": 49,
+      "xi": 650.7755102040817,
+      "random": 535.6930612244898,
+      "oracle": 879.8163265306123,
+      "beat": 0.8571428571428571,
+      "xi_c": 760.4183673469388,
+      "random_c": 741.637755102041
+    },
+    "2026": {
+      "matches": 1133,
+      "xi": 650.4942630185349,
+      "random": 543.6466019417477,
+      "oracle": 889.9655781112092,
+      "beat": 0.8481906443071492,
+      "xi_c": 773.9214474845543,
+      "random_c": 739.1428949691085
+    }
+  },
+  "h2h": {
+    "players_adjusted_per_match": 0.0,
+    "matches_with_any_adjustment": 0.0,
+    "rule": "12+ balls vs an individual bowler, 30+ balls across the attack, shrunk k=20, clipped 0.85-1.15"
+  },
+  "venue": {
+    "players_with_venue_factor": 5329,
+    "matches_with_a_venue_factor": 0.9467005076142132,
+    "rule": "5+ innings at the venue, shrunk k=8 toward the player's own mean, clipped to 0.80-1.25"
+  },
+  "credits": {
+    "xi_unconstrained": 650.5059221658206,
+    "xi_under_100_credits": 650.4940778341794,
+    "mean_cost_unconstrained": 96.16607445008461,
+    "mean_cost_constrained": 96.16379018612521,
+    "rule": "price proxy 6.5-9.5 by projection percentile, budget 100"
+  },
+  "lineups": {
+    "mode": false,
+    "xi_points": 650.5059221658206,
+    "random_points": 543.3168866328257,
+    "mean_confidence": null,
+    "mean_hit_rate": null,
+    "rule": "selection frequency in the team's last 8 matches, recency-weighted 0.85, gaps filled by projection"
+  },
+  "skipped": {
+    "thin_history": 0,
+    "no_legal_xi": 0,
+    "small_squad": 18
+  },
+  "roles": {
+    "BOWL": 4417,
+    "BAT": 3434,
+    "WK": 302,
+    "AR": 83
+  },
+  "assumptions": [
+    "Dream11 public T20 card; wicket 30 (some write-ups say 25)",
+    "no lbw/bowled bonus (appears in some summaries, not the current card)",
+    "highest batting milestone only, not cumulative",
+    "XI chosen from the two actual XIs, i.e. after the toss",
+    "credits not modelled: Cricsheet carries no prices, so the 100-credit cap is inactive",
+    "roles inferred from behaviour (stumpings, bowling share, batting position)"
+  ]
+}
