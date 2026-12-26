@@ -26,7 +26,7 @@ function corsHeaders(origin) {
   const allow = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
   return {
     "Access-Control-Allow-Origin": allow,
-    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
     "Vary": "Origin",
     "Cache-Control": "public, max-age=60",
@@ -130,12 +130,207 @@ function toState(m) {
   };
 }
 
+// --- track record -----------------------------------------------------------
+// Each live call the app shows is written here, then resolved against the
+// result. Resolution happens three ways so a call is never left dangling: on
+// the next /live poll that sees the match ended, on any /record read, and on a
+// two-hourly cron that only spends an API call when something is pending.
+
+const PENDING_KEY = "record:pending";
+
+async function readPending(env) {
+  const raw = await readCache(env, PENDING_KEY);
+  return Array.isArray(raw) ? raw : [];
+}
+
+async function writePending(env, ids) {
+  try {
+    await env.CRICKET_CACHE.put(PENDING_KEY, JSON.stringify(ids.slice(-200)));
+  } catch {
+    /* best effort */
+  }
+}
+
+async function saveCall(env, call) {
+  const key = `call:${call.matchId}`;
+  const existing = await readCache(env, key);
+  const now = Date.now();
+  const entry = existing || {
+    matchId: call.matchId,
+    name: call.name,
+    format: call.format,
+    firstTeam: call.team,
+    firstProb: call.prob,
+    firstTs: now,
+    samples: 0,
+    status: "pending",
+  };
+  entry.lastTeam = call.team;
+  entry.lastProb = call.prob;
+  entry.lastPhase = call.phase;
+  entry.lastScore = call.score;
+  entry.lastWickets = call.wickets;
+  entry.lastOvers = call.overs;
+  entry.lastTs = now;
+  entry.samples = (entry.samples || 0) + 1;
+  try {
+    await env.CRICKET_CACHE.put(key, JSON.stringify(entry), { expirationTtl: 60 * 60 * 24 * 30 });
+  } catch {
+    return null;
+  }
+  if (entry.status === "pending") {
+    const pending = await readPending(env);
+    if (!pending.includes(call.matchId)) {
+      pending.push(call.matchId);
+      await writePending(env, pending);
+    }
+  }
+  return entry;
+}
+
+function winnerFrom(m) {
+  if (m.matchWinner) return String(m.matchWinner);
+  const status = String(m.status || "");
+  const teams = m.teams || [];
+  for (const t of teams) {
+    if (status.toLowerCase().startsWith(String(t).toLowerCase())) return t;
+    if (new RegExp(`\\b${String(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(status)) return t;
+  }
+  if (/no result|abandoned|drawn|tied/i.test(status)) return null;
+  return undefined; // unknown, leave it pending
+}
+
+async function resolveOne(env, match, entry) {
+  const winner = winnerFrom(match);
+  if (winner === undefined) return false;
+  entry.status = "resolved";
+  entry.winner = winner || "no result";
+  entry.resolvedAt = new Date().toISOString();
+  if (winner) {
+    entry.correct = (entry.lastProb >= 0.5) === (winner === entry.lastTeam);
+  } else {
+    entry.correct = null; // washed out: nothing to be right about
+  }
+  try {
+    await env.CRICKET_CACHE.put(`call:${entry.matchId}`, JSON.stringify(entry), {
+      expirationTtl: 60 * 60 * 24 * 365,
+    });
+  } catch {
+    /* ignore */
+  }
+  return true;
+}
+
+async function resolvePending(env, budget = 1) {
+  const pending = await readPending(env);
+  if (!pending.length) return { checked: 0, resolved: 0 };
+  const q = await quota(env);
+  if (q.hits >= SAFE_LIMIT) return { checked: 0, resolved: 0, quotaExhausted: true };
+  let payload;
+  try {
+    const res = await fetch(`${UPSTREAM}?apikey=${env.CRICKET_API_KEY}&offset=0`, {
+      headers: { accept: "application/json" },
+      cf: { cacheTtl: 0 },
+    });
+    payload = await res.json();
+    await bumpQuota(env, q.key, q.hits);
+  } catch {
+    return { checked: 0, resolved: 0, error: "upstream" };
+  }
+  if (payload.status !== "success") return { checked: 0, resolved: 0, error: payload.status };
+  const byId = new Map((payload.data || []).map((m) => [m.id, m]));
+  const still = [];
+  let resolved = 0;
+  for (const id of pending) {
+    const entry = await readCache(env, `call:${id}`);
+    if (!entry || entry.status !== "pending") continue;
+    const match = byId.get(id);
+    const age = Date.now() - (entry.lastTs || 0);
+    if (match && match.matchEnded) {
+      if (await resolveOne(env, match, entry)) {
+        await rememberResolved(env, entry);
+        resolved += 1;
+      } else still.push(id);
+    } else if (age > 1000 * 60 * 60 * 24 * 3) {
+      entry.status = "expired";
+      entry.resolvedAt = new Date().toISOString();
+      await env.CRICKET_CACHE.put(`call:${id}`, JSON.stringify(entry), { expirationTtl: 60 * 60 * 24 * 365 });
+    } else {
+      still.push(id);
+    }
+  }
+  await writePending(env, still);
+  return { checked: pending.length, resolved };
+}
+
+async function recordList(env) {
+  const pending = await readPending(env);
+  const entries = [];
+  for (const id of pending) {
+    const e = await readCache(env, `call:${id}`);
+    if (e) entries.push(e);
+  }
+  // resolved entries are discovered from the recent live state history
+  const history = await readCache(env, "record:resolved");
+  if (Array.isArray(history)) entries.push(...history);
+  const sorted = entries.sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
+  const resolved = sorted.filter((e) => e.status === "resolved");
+  const judged = resolved.filter((e) => e.correct === true || e.correct === false);
+  return {
+    entries: sorted,
+    summary: {
+      calls: sorted.length,
+      pending: sorted.filter((e) => e.status === "pending").length,
+      resolved: resolved.length,
+      correct: judged.filter((e) => e.correct).length,
+      judged: judged.length,
+      rate: judged.length ? judged.filter((e) => e.correct).length / judged.length : null,
+    },
+  };
+}
+
+async function rememberResolved(env, entry) {
+  const history = (await readCache(env, "record:resolved")) || [];
+  const next = history.filter((e) => e.matchId !== entry.matchId);
+  next.push(entry);
+  try {
+    await env.CRICKET_CACHE.put("record:resolved", JSON.stringify(next.slice(-100)));
+  } catch {
+    /* ignore */
+  }
+}
+
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(resolvePending(env));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     const cors = corsHeaders(request.headers.get("Origin"));
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (url.pathname === "/health") return json({ ok: true, service: "cricket-live" }, cors);
+
+    if (url.pathname === "/call" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "bad json" }, cors, 400);
+      }
+      if (!body || !body.matchId || typeof body.prob !== "number") {
+        return json({ error: "matchId and prob required" }, cors, 400);
+      }
+      const entry = await saveCall(env, body);
+      return json({ saved: !!entry, matchId: body.matchId, samples: entry ? entry.samples : 0 }, cors);
+    }
+
+    if (url.pathname === "/record") {
+      const resolution = await resolvePending(env);
+      const body = await recordList(env);
+      return json({ ...body, resolution }, cors);
+    }
+
     if (url.pathname !== "/live") return json({ error: "not found" }, cors, 404);
 
     const now = Date.now();
@@ -176,6 +371,22 @@ export default {
         { ...fallback, cached: true, ageSeconds: age, upstreamError: payload.reason || payload.status },
         cors
       );
+    }
+
+    // a poll that sees an India match end can resolve its pending calls
+    const ended = (payload.data || []).find((m) => {
+      const teams = m.teams || [];
+      return teams.some((t) => /^india$/i.test(String(t).trim())) && m.matchEnded;
+    });
+    if (ended) {
+      const pending = await readPending(env);
+      if (pending.includes(ended.id)) {
+        const entry = await readCache(env, `call:${ended.id}`);
+        if (entry && (await resolveOne(env, ended, entry))) {
+          await rememberResolved(env, entry);
+          await writePending(env, pending.filter((id) => id !== ended.id));
+        }
+      }
     }
 
     const found = pickIndiaMatch(payload.data || []);

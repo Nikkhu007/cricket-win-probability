@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { loadModels, lookup, lookupProjection, projectedRange } from "./wp.js";
-import { fetchLive } from "./live.js";
+import { fetchLive, postCall } from "./live.js";
 import Fantasy from "./Fantasy.jsx";
+import Record from "./Record.jsx";
 
 const PAR_TARGET = { T20: 160, ODI: 280 };
+// The record tab needs the Worker's /record endpoint; flip this when it deploys.
+const RECORD_LIVE = false;
 
 // The whole screen is addressable: format, tab, match and ball, or the hand-set
 // state. Opening a copied link cold restores exactly what the sender saw.
@@ -22,7 +25,9 @@ export default function App() {
   const [live, setLive] = useState(null);
   const [format, setFormat] = useState(QS.get("f") === "ODI" ? "ODI" : "T20");
   const [tab, setTab] = useState(
-    ["set", "fantasy"].includes(QS.get("tab")) ? QS.get("tab") : "match"
+    ["set", "fantasy", "record"].includes(QS.get("tab")) && (QS.get("tab") !== "record" || RECORD_LIVE)
+      ? QS.get("tab")
+      : "match"
   );
   const [matchId, setMatchId] = useState(QS.get("m"));
   const [ball, setBall] = useState(qNum("b", 0));
@@ -35,9 +40,44 @@ export default function App() {
   const [target, setTarget] = useState(qNum("t", QS.get("f") === "ODI" ? PAR_TARGET.ODI : PAR_TARGET.T20));
 
   const ballFromLink = useRef(QS.get("b") !== null);
+  const lastPost = useRef("");
   const firstFormatRun = useRef(true);
 
   useEffect(() => { fetchLive().then((r) => setLive(r)); }, []);
+
+  // The number the live card shows, at the top level, so it can be logged.
+  const liveProb = useMemo(() => {
+    const m = live && live.ok && live.live ? live.match : null;
+    if (!m || !ready) return null;
+    const totalBalls = m.format === "T20" ? 120 : 300;
+    const br = m.phase === "first_innings" ? Math.max(totalBalls - oversToBalls(m.overs), 1) : m.ballsRemaining;
+    return m.phase === "first_innings"
+      ? lookupProjection(m.format, { score: m.score, wickets: m.wickets, ballsRemaining: br })
+      : lookup(m.format, { runsRequired: m.runsRequired, ballsRemaining: br, wickets: m.wickets, target: m.target });
+  }, [live, ready]);
+
+  // Log the live call at most once a minute, so the record shows what the app
+  // actually displayed rather than every render.
+  useEffect(() => {
+    if (!live || !live.ok || !live.live || !live.match) return;
+    const m = live.match;
+    const key = `${m.id}:${Math.floor(Date.now() / 60000)}`;
+    if (lastPost.current === key) return;
+    const p = liveProb;
+    if (typeof p !== "number") return;
+    lastPost.current = key;
+    postCall({
+      matchId: m.id,
+      name: m.name,
+      format: m.format,
+      team: m.battingTeam,
+      phase: m.phase,
+      score: m.score,
+      wickets: m.wickets,
+      overs: m.overs,
+      prob: p,
+    });
+  }, [live, liveProb]);
 
   useEffect(() => {
     loadModels("./")
@@ -192,6 +232,9 @@ export default function App() {
         <button className={tab === "match" ? "on" : ""} onClick={() => setTab("match")}>Match</button>
         <button className={tab === "set" ? "on" : ""} onClick={() => setTab("set")}>Set state</button>
         <button className={tab === "fantasy" ? "on" : ""} onClick={() => setTab("fantasy")}>Fantasy XI</button>
+        {RECORD_LIVE && (
+          <button className={tab === "record" ? "on" : ""} onClick={() => setTab("record")}>Record</button>
+        )}
       </div>
 
       {tab === "match" && (
@@ -263,6 +306,8 @@ export default function App() {
 
       {tab === "fantasy" && <Fantasy />}
 
+      {RECORD_LIVE && tab === "record" && <Record />}
+
       {tab === "set" && (
         <>
           <Prob p={handP} />
@@ -319,7 +364,17 @@ function LiveCard({ match }) {
           <> · need {match.runsRequired} off {ballsRemaining}</>
         )}
       </div>
-      <div className="live-status">{match.status}</div>
+      <div className="live-status">
+        {match.status}
+        <a
+          className="watch"
+          href="https://www.jiohotstar.com/in/sports/cricket"
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          Watch on JioHotstar
+        </a>
+      </div>
     </section>
   );
 }
