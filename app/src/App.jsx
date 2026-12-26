@@ -1,8 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { loadModels, lookup, lookupProjection, projectedRange } from "./wp.js";
 import { fetchLive, postCall, fetchSquad } from "./live.js";
-import Fantasy from "./Fantasy.jsx";
-import Record from "./Record.jsx";
+import { Empty, ErrorBoundary, ProbBar, SkeletonTab, ThemeToggle, useDebounced, useToast } from "./ui.jsx";
+
+// Each tab is its own chunk, so opening the app never pays for a tab you do not visit.
+const Fantasy = lazy(() => import("./Fantasy.jsx"));
+const Record = lazy(() => import("./Record.jsx"));
 
 const PAR_TARGET = { T20: 160, ODI: 280 };
 // The record tab needs the Worker's /record endpoint; flip this when it deploys.
@@ -33,6 +36,8 @@ export default function App() {
   const [ball, setBall] = useState(qNum("b", 0));
   const [q, setQ] = useState("");
   const [copied, setCopied] = useState("");
+  const toast = useToast();
+  const dq = useDebounced(q, 180);
 
   const [runs, setRuns] = useState(qNum("r", 60));
   const [balls, setBalls] = useState(qNum("bl", 60));
@@ -100,7 +105,7 @@ export default function App() {
   // Picker list: search-filtered, grouped by series, and always keeping the
   // current selection visible so the select never goes blank.
   const groups = useMemo(() => {
-    const s = q.trim().toLowerCase();
+    const s = dq.trim().toLowerCase();
     const hit = (m) =>
       !s || `${m.team} ${m.competition || ""} ${m.date} ${m.target}`.toLowerCase().includes(s);
     let list = pool.filter(hit);
@@ -112,7 +117,13 @@ export default function App() {
       by.get(k).push(m);
     }
     return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [pool, q, selected]);
+  }, [pool, dq, selected]);
+
+  const hitCount = useMemo(() => {
+    const s = dq.trim().toLowerCase();
+    if (!s) return pool.length;
+    return pool.filter((m) => `${m.team} ${m.competition || ""} ${m.date} ${m.target}`.toLowerCase().includes(s)).length;
+  }, [pool, dq]);
 
   useEffect(() => {
     if (!selected) return;
@@ -180,14 +191,16 @@ export default function App() {
         setCopied("Link copied");
       } catch {
         setCopied("Copy failed");
+        toast("Could not copy the link", { action: () => copyLink(), label: "Retry" });
       }
     }
     setTimeout(() => setCopied(""), 1800);
+    toast("Link copied");
   }
 
   if (error) return <Shell><p className="err">Could not load: {error}</p></Shell>;
-  if (!ready || !selected) return <Shell><p className="muted">Loading model…</p></Shell>;
-  if (!detail || detail.id !== selected.id) return <Shell><p className="muted">Loading match…</p></Shell>;
+  if (!ready || !selected) return <Shell><SkeletonTab rows={4} /></Shell>;
+  if (!detail || detail.id !== selected.id) return <Shell><SkeletonTab rows={2} /></Shell>;
 
   const match = detail;
   const n1 = match.firstInnings.score.length;
@@ -231,6 +244,7 @@ export default function App() {
               <button key={f} className={format === f ? "on" : ""} onClick={() => setFormat(f)}>{f}</button>
             ))}
           </div>
+          <ThemeToggle />
         </div>
       </div>
 
@@ -267,6 +281,12 @@ export default function App() {
               </optgroup>
             ))}
           </select>
+
+          {hitCount === 0 && (
+            <Empty title="No match for that search">
+              Try a team, a series or a date, for example “India” or “2026-12-21”.
+            </Empty>
+          )}
 
           <div className="result-row">
             <span className={`result ${match.won ? "win" : "loss"}`}>{resultLabel(match)}</span>
@@ -314,9 +334,21 @@ export default function App() {
         </>
       )}
 
-      {tab === "fantasy" && <Fantasy />}
+      {tab === "fantasy" && (
+        <ErrorBoundary label="Fantasy XI could not load">
+          <Suspense fallback={<SkeletonTab rows={5} />}>
+            <Fantasy />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
-      {RECORD_LIVE && tab === "record" && <Record />}
+      {RECORD_LIVE && tab === "record" && (
+        <ErrorBoundary label="Record could not load">
+          <Suspense fallback={<SkeletonTab rows={4} />}>
+            <Record />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       {tab === "set" && (
         <>
@@ -367,7 +399,7 @@ function LiveCard({ match }) {
           : "CHASE · chasing side wins"}
       </div>
       <div className="live-prob">{pct == null ? "—" : pct}<span>%</span></div>
-      <div className="bar"><div style={{ width: `${pct ?? 0}%` }} /></div>
+      <ProbBar p={p} chaseLabel="Chasing side" otherLabel="Bowling side" />
       <div className="live-state">
         {match.score}/{match.wickets} after {match.overs} ov
         {first ? (
@@ -443,7 +475,7 @@ function Prob({ p }) {
   return (
     <>
       <div className="prob">{pct == null ? "—" : pct}<span>%</span></div>
-      <div className="bar"><div style={{ width: `${pct ?? 0}%` }} /></div>
+      <ProbBar p={p} chaseLabel="Chasing side" otherLabel="Bowling side" />
     </>
   );
 }
@@ -483,9 +515,9 @@ function Curve({ values, index }) {
   const my = (1 - (values[index] ?? 0)) * h;
   return (
     <svg className="curve" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
-      <polyline points={pts} fill="none" stroke="#3b82f6" strokeWidth="2" />
-      <line x1={mx} y1="0" x2={mx} y2={h} stroke="#64748b" strokeWidth="1" strokeDasharray="3 3" />
-      <circle cx={mx} cy={my} r="3.5" fill="#22c55e" />
+      <polyline points={pts} fill="none" stroke="var(--forest)" strokeWidth="2" />
+      <line x1={mx} y1="0" x2={mx} y2={h} stroke="var(--slate)" strokeWidth="1" strokeDasharray="3 3" />
+      <circle cx={mx} cy={my} r="3.5" fill="var(--forest)" />
     </svg>
   );
 }
