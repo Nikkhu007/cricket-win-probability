@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { loadModels, lookup, lookupProjection, projectedRange } from "./wp.js";
-import { fetchLive, postCall, fetchSquad } from "./live.js";
+import { fetchLive, postCall, fetchSquad, fetchScorecard } from "./live.js";
 import { Empty, ErrorBoundary, ProbBar, SkeletonTab, ThemeToggle, useDebounced, useToast } from "./ui.jsx";
 
 // Each tab is its own chunk, so opening the app never pays for a tab you do not visit.
@@ -283,7 +283,15 @@ export default function App() {
       </div>
 
       {live && live.ok && live.match && (
-        <LiveCard match={live.match} ended={ended} />
+        <LiveCard
+          match={live.match}
+          ended={ended}
+          stale={{
+            seconds: live.staleSeconds,
+            after: live.staleAfterSeconds,
+            changedAt: live.stateChangedAt,
+          }}
+        />
       )}
 
       <div className="tabs">
@@ -403,9 +411,28 @@ function Shell({ children }) { return <main className="app">{children}</main>; }
 // The live card covers both innings. In the first innings there is no target
 // yet, so it shows the same projection and likely-total band as replay, and
 // says plainly that the target is not set.
-function LiveCard({ match, ended = false }) {
+function LiveCard({ match, ended = false, stale = null }) {
   const [squad, setSquad] = useState(null);
   const [showSquad, setShowSquad] = useState(false);
+  const [card, setCard] = useState(null);
+  useEffect(() => {
+    if (!match.id) return undefined;
+    let alive = true;
+    fetchScorecard(match.id).then((r) => {
+      if (alive && r && r.ok && r.url) setCard(r);
+    });
+    return () => { alive = false; };
+  }, [match.id]);
+  const delayed = !ended && stale && typeof stale.seconds === "number" && stale.seconds > (stale.after || 720);
+  const orderTeam = match.battingTeam;
+  const orderSquad = (match.squads || []).find((t) => t.team === orderTeam) || (match.squads || [])[0];
+  const order =
+    orderSquad && Array.isArray(orderSquad.players)
+      ? orderSquad.players.slice(0, Math.min(orderSquad.players.length, (match.wickets || 0) + 1))
+      : [];
+  const lastMoved = stale && stale.changedAt
+    ? new Date(stale.changedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : null;
   const first = match.phase === "first_innings";
   const totalBalls = match.format === "T20" ? 120 : 300;
   const ballsRemaining = first
@@ -425,9 +452,14 @@ function LiveCard({ match, ended = false }) {
   const pct = p == null ? null : Math.round(p * 1000) / 10;
   return (
     <section className="live">
-      <div className={`live-head${ended ? " ended" : ""}`}>
-        <span className="dot" /> {ended ? "MATCH ENDED" : "LIVE"} · {match.format}
+      <div className={`live-head${ended ? " ended" : delayed ? " delayed" : ""}`}>
+        <span className="dot" /> {ended ? "MATCH ENDED" : delayed ? "FEED DELAYED" : "LIVE"} · {match.format}
       </div>
+      {delayed && (
+        <div className="live-delayed">
+          The free feed is behind{lastMoved ? ` · last score update ${lastMoved}` : ""}. The score below may be old.
+        </div>
+      )}
       <div className="live-name">{match.name}</div>
       <div className={`tag ${first ? "tag-proj" : "tag-chase"}`}>
         {ended
@@ -437,11 +469,17 @@ function LiveCard({ match, ended = false }) {
           : "CHASE · chasing side wins"}
       </div>
       <div className="live-prob">{pct == null ? "—" : pct}<span>%</span></div>
-      <ProbBar p={p} chaseLabel="Chasing side" otherLabel="Bowling side" />
+      <ProbBar
+        p={p}
+        chaseLabel={first ? "Batting side" : "Chasing side"}
+        otherLabel="Bowling side"
+      />
       <div className="live-state">
         {match.score}/{match.wickets} after {match.overs} ov
         {first ? (
           <> · likely <b>{band ? `${band[0]}–${band[1]}` : "—"}</b> · target not yet set</>
+        ) : ended ? (
+          <> · final</>
         ) : (
           <> · need {match.runsRequired} off {ballsRemaining}</>
         )}
@@ -485,9 +523,33 @@ function LiveCard({ match, ended = false }) {
         <div className="live-note">
           The free feed has squads, not the playing XI, and no striker, non-striker or current bowler.
         </div>
+        {order.length > 0 && (
+          <div className="live-order">
+            <div className="live-order-head">Batting order · {orderTeam}</div>
+            <ol className="live-order-list">
+              {order.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ol>
+            <div className="live-order-note">
+              Derived from the squad list and wickets fallen, not the official scorecard. Who is on
+              strike is not in the free feed.
+            </div>
+          </div>
+        )}
       </div>
-      <div className="live-status">
-        {match.status}
+      <div className="live-status">{match.status}</div>
+      <div className="live-actions">
+        {card && card.url && (
+          <a
+            className="scorecard"
+            href={card.url}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            Full scorecard
+          </a>
+        )}
         <a
           className="watch"
           href="https://www.jiohotstar.com/in/sports/cricket"

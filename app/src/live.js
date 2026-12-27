@@ -46,6 +46,25 @@ export async function fetchSquad(id, timeoutMs = 6000) {
   }
 }
 
+// Cricbuzz page for this match, so the card can link to a real scorecard with
+// the striker, non-striker and bowler the free feed does not carry.
+export async function fetchScorecard(matchId, timeoutMs = 8000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(
+      `${LIVE_URL.replace(/\/live$/, "")}/scorecard?id=${encodeURIComponent(matchId)}`,
+      { signal: ctrl.signal }
+    );
+    if (!res.ok) return { ok: false };
+    return { ok: true, ...(await res.json()) };
+  } catch {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchLive(timeoutMs = 4000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);

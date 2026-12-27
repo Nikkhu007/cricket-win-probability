@@ -46,6 +46,24 @@ inside those windows, so a page reload costs nothing.
 
 `GET /health` -> `{"ok":true}`
 
+`GET /squad?id=<match id>` -> `{"squads":[{"team","players":[...]}]}`. The free
+feed has squads for some matches only (`hasSquad` on the match row); when it has
+one, the live state carries it as `squads` so the app can show a batting order.
+
+`GET /scorecard?id=<match id>` -> `{"url","matched"}`. Resolves the match's own
+Cricbuzz page from their live-scores listing (matched on the two team short
+names, the match number and the format), cached for six hours. Falls back to
+`https://www.cricbuzz.com/cricket-match/live-scores` with `matched: false` when
+it cannot resolve the match confidently. No upstream cricket-API hit is spent.
+
+### Feed staleness
+
+A live state carries `stateChangedAt`, `staleSeconds` and `staleAfterSeconds`.
+`stateChangedAt` is the last time the observed score actually moved;
+`staleAfterSeconds` is twice the current refresh window, never under 12 minutes.
+The app shows a "FEED DELAYED" state instead of a LIVE badge when
+`staleSeconds` passes that, so a frozen feed never looks current.
+
 ### After the match
 
 The last live India match state is kept in KV (`live:last`) with the time it

@@ -12,9 +12,12 @@
 const UPSTREAM = "https://api.cricapi.com/v1/currentMatches";
 const SQUAD_API = "https://api.cricapi.com/v1/match_squad";
 // Adaptive cache: cheap in the middle overs, quick at the death.
-const TTL_FIRST_INNINGS = 600;
-const TTL_MIDDLE = 180;      // chase, more than 30 balls left
-const TTL_DEATH = 60;        // chase, last five overs
+// Stretched on 27 Dec with the daily quota nearly gone: the free tier counts
+// every request, so a slow upstream that triggers retries can burn three hits
+// for one refresh. Fewer, reliable refreshes beat running dry mid-chase.
+const TTL_FIRST_INNINGS = 900;
+const TTL_MIDDLE = 1200;     // chase, more than 30 balls left
+const TTL_DEATH = 240;       // chase, last five overs
 const TTL_IDLE = 1800;       // no live India match
 const SAFE_LIMIT = 90;
 // The last live India match state is kept so a cold open after the match can
@@ -44,6 +47,146 @@ function cacheTtl(data) {
   if (m.phase === "first_innings") return TTL_FIRST_INNINGS;
   if (typeof m.ballsRemaining === "number" && m.ballsRemaining <= 30) return TTL_DEATH;
   return TTL_MIDDLE;
+}
+
+// Did the feed's picture of the match change between two polls?
+function sameState(a, b) {
+  if (!a || !b) return false;
+  return (
+    a.phase === b.phase &&
+    a.score === b.score &&
+    a.wickets === b.wickets &&
+    a.overs === b.overs &&
+    (a.target || null) === (b.target || null)
+  );
+}
+
+// How long without a change before the card should say the feed is behind.
+// Twice the refresh window, and never under 12 minutes.
+function staleAfter(ttl) {
+  return Math.max(720, ttl * 2);
+}
+
+// Squad list for a match, cached for six hours. Costs one upstream hit the
+// first time; callers can refuse the fetch when the quota is tight.
+async function squadFor(env, id, { allowFetch = true } = {}) {
+  const key = `squad:${id}`;
+  const cached = await readCache(env, key);
+  if (cached) return cached;
+  if (!allowFetch) return null;
+  const q = await quota(env);
+  if (q.hits >= SAFE_LIMIT) return null;
+  try {
+    const payload = await fetchUpstreamJson(
+      env,
+      `${SQUAD_API}?apikey=${env.CRICKET_API_KEY}&id=${encodeURIComponent(id)}`
+    );
+    await bumpQuota(env, q.key, q.hits);
+    const squads = (payload.data || []).map((t) => ({
+      team: t.teamName,
+      players: (t.players || []).map((p) => p.name).filter(Boolean),
+    }));
+    const body = { squads, note: "squad list, not the playing XI" };
+    if (squads.length) {
+      try {
+        await env.CRICKET_CACHE.put(key, JSON.stringify(body), { expirationTtl: 60 * 60 * 6 });
+      } catch {
+        /* cache best effort */
+      }
+    }
+    return body;
+  } catch (err) {
+    return { squads: [], error: String(err) };
+  }
+}
+
+// --- Cricbuzz scorecard link -----------------------------------------------
+// The free feed has no striker/non-striker/bowler, so the card links out to a
+// page that does. Resolve the match's own Cricbuzz page from their live-scores
+// listing and cache it; if the lookup is not confident, fall back to the list.
+const CB_BASE = "https://www.cricbuzz.com";
+const CB_LIST = "https://www.cricbuzz.com/cricket-match/live-scores";
+const CB_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+
+// Cricbuzz slugs use three letters for one-word teams and initials for two
+// ("India" -> ind, "Sri Lanka" -> sl). Used only to score candidates.
+function shortFromName(name) {
+  const words = String(name || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  if (words.length === 1) return words[0].slice(0, 3);
+  return words.map((w) => w[0]).join("");
+}
+
+function ordinalToken(name) {
+  const m = String(name || "").match(/\b(\d+)(st|nd|rd|th)\b/i);
+  return m ? `${m[1]}${m[2].toLowerCase()}` : null;
+}
+
+function formatToken(name) {
+  const s = String(name || "").toLowerCase();
+  if (/t20i|t20 international/.test(s)) return "t20i";
+  if (/\bodi\b/.test(s)) return "odi";
+  if (/\btest\b/.test(s)) return "test";
+  return null;
+}
+
+async function resolveScorecard(env, match) {
+  const id = match && match.id;
+  if (!id) return { url: CB_LIST, matched: false };
+  const key = `cb:${id}`;
+  const cached = await readCache(env, key);
+  if (cached && cached.url) return cached;
+
+  let html = "";
+  try {
+    const res = await fetch(CB_LIST, { headers: { "user-agent": CB_UA, accept: "text/html" }, cf: { cacheTtl: 300 } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    html = await res.text();
+  } catch (err) {
+    return { url: CB_LIST, matched: false, reason: String(err) };
+  }
+
+  const shorts = (
+    match.shortNames && match.shortNames.length
+      ? match.shortNames
+      : (match.teams || []).map(shortFromName)
+  ).filter(Boolean);
+  const ord = ordinalToken(match.name);
+  const fmt = formatToken(match.name);
+  const best = new Map();
+  const re = /\/live-cricket-scores\/(\d+)\/([a-z0-9-]+)/g;
+  let m;
+  while ((m = re.exec(html))) {
+    const mid = m[1];
+    const slug = m[2];
+    let score = 0;
+    if (shorts.length >= 2 && slug.includes(`${shorts[0]}-vs-${shorts[1]}`)) score += 4;
+    if (ord && slug.split("-").includes(ord)) score += 2;
+    if (fmt && slug.includes(fmt)) score += 1;
+    if (score < 6) continue;
+    const prev = best.get(mid);
+    if (!prev || score > prev.score || (score === prev.score && slug.length > prev.slug.length)) {
+      best.set(mid, { score, slug });
+    }
+  }
+  const pick = [...best.entries()].sort((a, b) => b[1].score - a[1].score)[0];
+  if (!pick) {
+    const body = { url: CB_LIST, matched: false };
+    try {
+      await env.CRICKET_CACHE.put(key, JSON.stringify(body), { expirationTtl: 900 });
+    } catch {
+      /* best effort */
+    }
+    return body;
+  }
+  const body = { url: `${CB_BASE}/live-cricket-scores/${pick[0]}/${pick[1].slug}`, matched: true };
+  try {
+    await env.CRICKET_CACHE.put(key, JSON.stringify(body), { expirationTtl: 6 * 60 * 60 });
+  } catch {
+    /* best effort */
+  }
+  return body;
 }
 
 const json = (body, cors, status = 200) =>
@@ -132,8 +275,8 @@ async function bumpQuota(env, key, hits) {
 }
 
 // --- upstream resilience: timeout + retry with backoff + circuit breaker ----
-const UPSTREAM_TIMEOUT_MS = 5000;
-const UPSTREAM_RETRIES = 2;
+const UPSTREAM_TIMEOUT_MS = 12000;
+const UPSTREAM_RETRIES = 0;
 const CB_KEY = "cb:upstream";
 const CB_THRESHOLD = 3;
 const CB_OPEN_MS = 60 * 1000;
@@ -269,7 +412,11 @@ function toState(m) {
   const totalBalls = format === "T20" ? 120 : 300;
   const first = innings[0];
   const second = innings[1];
-  const batting = teamLabel((second || first).inning, m.teams);
+  const teamList = (m.teams || []).map((t) => String(t).trim());
+  const firstTeam = teamLabel(first.inning, teamList);
+  const secondTeam =
+    teamList.find((t) => t.toLowerCase() !== firstTeam.toLowerCase()) || teamLabel(second && second.inning, teamList);
+  const batting = second ? secondTeam : firstTeam;
   const base = {
     id: m.id,
     name: m.name,
@@ -278,10 +425,13 @@ function toState(m) {
     venue: m.venue,
     date: m.dateTimeGMT,
     teams: m.teams,
+    shortNames: (m.teamInfo || [])
+      .map((t) => String(t.shortname || "").trim().toLowerCase())
+      .filter(Boolean),
     battingTeam: batting,
     toss: tossFrom(m),
-    innings: innings.map((s) => ({
-      team: teamLabel(s.inning, m.teams),
+    innings: innings.map((s, i) => ({
+      team: i === 0 ? firstTeam : secondTeam,
       r: s.r,
       w: s.w,
       o: s.o,
@@ -531,36 +681,24 @@ export default {
       return json({ saved: !!entry, matchId, samples: entry ? entry.samples : 0 }, noStore);
     }
 
+    if (url.pathname === "/scorecard") {
+      const id = url.searchParams.get("id") || "";
+      if (!id) return json({ error: "id required" }, cors, 400);
+      const liveCache = await readCache(env, "live");
+      const last = await readCache(env, "live:last");
+      const match =
+        (liveCache && liveCache.data && liveCache.data.match && liveCache.data.match.id === id && liveCache.data.match) ||
+        (last && last.data && last.data.match && last.data.match.id === id && last.data.match) ||
+        null;
+      if (!match) return json({ url: CB_LIST, matched: false }, cors);
+      return json(await resolveScorecard(env, match), cors);
+    }
+
     if (url.pathname === "/squad") {
       const id = url.searchParams.get("id") || "";
       if (!id) return json({ error: "id required" }, cors, 400);
-      const key = `squad:${id}`;
-      const cachedSquad = await readCache(env, key);
-      if (cachedSquad) return json({ ...cachedSquad, cached: true }, noStore);
-      const q2 = await quota(env);
-      if (q2.hits >= SAFE_LIMIT) return json({ squads: [], quotaExhausted: true }, noStore);
-      try {
-        const payload = await fetchUpstreamJson(
-          env,
-          `${SQUAD_API}?apikey=${env.CRICKET_API_KEY}&id=${encodeURIComponent(id)}`
-        );
-        await bumpQuota(env, q2.key, q2.hits);
-        const squads = (payload.data || []).map((t) => ({
-          team: t.teamName,
-          players: (t.players || []).map((p) => p.name).filter(Boolean),
-        }));
-        const body = { squads, note: "squad list, not the playing XI" };
-        if (squads.length) {
-          try {
-            await env.CRICKET_CACHE.put(key, JSON.stringify(body), { expirationTtl: 60 * 60 * 6 });
-          } catch {
-            /* cache best effort */
-          }
-        }
-        return json(body, noStore);
-      } catch (err) {
-        return json({ squads: [], error: String(err) }, noStore);
-      }
+      const body = await squadFor(env, id);
+      return json(body || { squads: [], quotaExhausted: true }, noStore);
     }
 
     if (url.pathname === "/record") {
@@ -576,7 +714,14 @@ export default {
     const age = cached ? Math.floor((now - cached.at) / 1000) : null;
     const ttl = cacheTtl(cached && cached.data);
     if (cached && age !== null && age < ttl) {
-      return json({ ...cached.data, cached: true, ageSeconds: age }, cors);
+      const body = { ...cached.data, cached: true, ageSeconds: age };
+      if (body.live && body.match) {
+        const changedAt = Number(cached.changedAt) || Number(cached.at) || now;
+        body.stateChangedAt = new Date(changedAt).toISOString();
+        body.staleSeconds = Math.round((now - changedAt) / 1000);
+        body.staleAfterSeconds = staleAfter(ttl);
+      }
+      return json(body, cors);
     }
 
     const q = await quota(env);
@@ -627,7 +772,19 @@ export default {
       }
     }
 
+    let endedRow = null;
+    if (!found) {
+      const nowMs = Date.now();
+      endedRow =
+        rows
+          .filter((m) => isIndiaMatch(m) && m.matchEnded)
+          .map((m) => ({ m, t: Date.parse(m.dateTimeGMT || "") }))
+          .filter((x) => Number.isFinite(x.t) && nowMs - x.t < 12 * 60 * 60 * 1000 && nowMs - x.t > -60 * 60 * 1000)
+          .sort((a, b) => b.t - a.t)[0]?.m || null;
+    }
+
     const state = found ? toState(found) : null;
+    const finalState = !state && endedRow ? toState(endedRow) : null;
     let body = {
       live: !!state,
       match: state,
@@ -635,12 +792,29 @@ export default {
       hitsToday: q.hits + upstreamHits,
       hitsLimit: (payload.info && payload.info.hitsLimit) || 100,
     };
+    let changedAt = now;
     if (state) {
+      if (found.hasSquad) {
+        const squadBody = await squadFor(env, found.id, {
+          allowFetch: q.hits + upstreamHits < SAFE_LIMIT - 5,
+        });
+        if (squadBody && squadBody.squads && squadBody.squads.length) body.squads = squadBody.squads;
+      }
+      const prev = cached && cached.data && cached.data.match ? cached.data.match : null;
+      if (prev && sameState(prev, state)) changedAt = Number(cached.changedAt) || Number(cached.at) || now;
+      body.stateChangedAt = new Date(changedAt).toISOString();
+      body.staleSeconds = Math.round((now - changedAt) / 1000);
+      body.staleAfterSeconds = staleAfter(cacheTtl(body));
       await writeLast(env, body);
+    } else if (finalState) {
+      // the feed still lists the finished match: show its result, not the last
+      // in-play snapshot
+      body = { ...body, live: false, match: finalState, ended: true, endedAt: new Date().toISOString() };
+      await writeLast(env, { ...body, live: true });
     } else {
       body = await withLastMatch(env, body);
     }
-    await writeCache(env, "live", { at: now, data: body });
+    await writeCache(env, "live", { at: now, changedAt, data: body });
     return json({ ...body, cached: false, ageSeconds: 0 }, cors);
   },
 };
