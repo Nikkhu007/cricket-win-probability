@@ -37,7 +37,7 @@ OUT = ROOT / "public" / "data"
 RUN_STEP = 4
 WICKETS = 10
 FORMATS = {
-    "T20": {"max_runs": 220, "balls": 120, "targets": list(range(100, 241, 20))},
+    "T20": {"max_runs": 220, "balls": 120, "targets": list(range(100, 301, 20))},
     "ODI": {"max_runs": 400, "balls": 300, "targets": list(range(150, 421, 20))},
 }
 
@@ -99,9 +99,14 @@ def build(fmt, cfg):
 
 
 if __name__ == "__main__":
-    metas = [build(fmt, cfg) for fmt, cfg in FORMATS.items()]
+    # Optional format arguments let one table be rebuilt without the other.
+    wanted = [a for a in sys.argv[1:] if a in FORMATS] or list(FORMATS)
     mpath = OUT / "manifest.json"
     manifest = json.loads(mpath.read_text()) if mpath.exists() else {}
+    prev = {t["format"]: t for t in manifest.get("tables", [])}
+    for fmt in wanted:
+        prev[fmt] = build(fmt, FORMATS[fmt])
+    metas = [prev[f] for f in FORMATS if f in prev]
     manifest["tables"] = metas
     manifest["build"] = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     mpath.write_text(json.dumps(manifest, indent=2))
