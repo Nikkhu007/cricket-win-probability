@@ -48,7 +48,26 @@ export default function App() {
   const lastPost = useRef("");
   const firstFormatRun = useRef(true);
 
-  useEffect(() => { fetchLive().then((r) => setLive(r)); }, []);
+  // Keep the live state fresh while the page is open, so the card appears when
+  // the match starts and the number moves with the game instead of only on a
+  // reload. The Worker caches upstream, so these polls cost no API calls; a
+  // failed poll keeps the last good state rather than blanking the card.
+  useEffect(() => {
+    let alive = true;
+    let timer = null;
+    const tick = async () => {
+      if (document.hidden) {
+        timer = setTimeout(tick, 60000);
+        return;
+      }
+      const r = await fetchLive();
+      if (!alive) return;
+      setLive((prev) => (r && r.ok ? r : prev && prev.ok ? prev : r));
+      timer = setTimeout(tick, r && r.ok && r.live ? 60000 : 300000);
+    };
+    tick();
+    return () => { alive = false; clearTimeout(timer); };
+  }, []);
 
   // The number the live card shows, at the top level, so it can be logged.
   const liveProb = useMemo(() => {
