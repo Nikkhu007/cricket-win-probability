@@ -115,6 +115,14 @@ async function quota(env) {
   return { key, hits: raw ? Number(raw) || 0 : 0 };
 }
 
+async function addHits(env, key, hits, delta) {
+  try {
+    await env.CRICKET_CACHE.put(key, String(hits + delta), { expirationTtl: 172800 });
+  } catch {
+    /* ignore */
+  }
+}
+
 async function bumpQuota(env, key, hits) {
   try {
     await env.CRICKET_CACHE.put(key, String(hits + 1), { expirationTtl: 172800 });
@@ -174,12 +182,82 @@ function oversToBalls(o) {
   return whole * 6 + Math.round(((o || 0) - whole) * 10);
 }
 
+const OFFSET_KEY = "india:offset";
+const PAGE_SIZE = 25;
+const MAX_PAGES = 6;
+
+function isIndiaMatch(m) {
+  return (m.teams || []).some((t) => /^india$/i.test(String(t).trim()));
+}
+
+// currentMatches pages at 25 rows and a busy day has 70+ matches, so the India
+// match is often not on the first page. Try the offset that worked last time
+// first (so a live poll normally costs one call), then the rest in order.
+async function pollIndia(env, startHits) {
+  const raw = await env.CRICKET_CACHE.get(OFFSET_KEY).catch(() => null);
+  const hint = raw !== null && raw !== undefined && Number.isFinite(Number(raw)) ? Number(raw) : null;
+  const order = [];
+  if (hint !== null) order.push(hint);
+  for (let o = 0; o < PAGE_SIZE * MAX_PAGES; o += PAGE_SIZE) if (!order.includes(o)) order.push(o);
+
+  const rows = [];
+  let first = null;
+  let hits = 0;
+  let last = null;
+  for (const offset of order) {
+    if (startHits + hits >= SAFE_LIMIT) break;
+    let payload;
+    try {
+      payload = await fetchUpstreamJson(env, `${UPSTREAM}?apikey=${env.CRICKET_API_KEY}&offset=${offset}`);
+    } catch (err) {
+      if (hits === 0) throw err; // first page failing keeps today's behaviour
+      break;
+    }
+    hits += 1;
+    last = payload;
+    if (!first) first = payload;
+    if (payload.status !== "success") break;
+    const page = payload.data || [];
+    rows.push(...page);
+    const found = pickIndiaMatch(page);
+    if (found) {
+      try {
+        await env.CRICKET_CACHE.put(OFFSET_KEY, String(offset), { expirationTtl: 3600 });
+      } catch {
+        /* best effort */
+      }
+      return { payload, found, rows, hits };
+    }
+    const total = payload.info && payload.info.totalRows;
+    if (page.length < PAGE_SIZE) break;
+    if (typeof total === "number" && offset + PAGE_SIZE >= total) break;
+  }
+  return { payload: first || last, found: null, rows, hits };
+}
+
 function pickIndiaMatch(matches) {
   return matches.find((m) => {
     const teams = m.teams || [];
     const hasIndia = teams.some((t) => /^india$/i.test(String(t).trim()));
     return hasIndia && m.matchStarted && !m.matchEnded;
   });
+}
+
+// The feed names the innings team in lower case ("india Inning 1") and often
+// has no tossWinner field, only a status like "India opt to bat".
+function teamLabel(raw, teams) {
+  const cleaned = String(raw || "")
+    .replace(/\s*Inning.*$/i, "")
+    .replace(/,.*$/, "")
+    .trim();
+  const hit = (teams || []).find((t) => String(t).trim().toLowerCase() === cleaned.toLowerCase());
+  return hit ? String(hit).trim() : cleaned;
+}
+
+function tossFrom(m) {
+  if (m.tossWinner) return { winner: m.tossWinner, choice: m.tossChoice || "" };
+  const hit = String(m.status || "").match(/^\s*(.+?)\s+(?:opt|opted|elect|elected|chose|choose|decided)\s+to\s+(bat|bowl|field)/i);
+  return hit ? { winner: hit[1].trim(), choice: hit[2].toLowerCase() } : null;
 }
 
 function toState(m) {
@@ -191,7 +269,7 @@ function toState(m) {
   const totalBalls = format === "T20" ? 120 : 300;
   const first = innings[0];
   const second = innings[1];
-  const batting = String((second || first).inning || "").replace(/\s*Inning.*$/i, "");
+  const batting = teamLabel((second || first).inning, m.teams);
   const base = {
     id: m.id,
     name: m.name,
@@ -201,9 +279,9 @@ function toState(m) {
     date: m.dateTimeGMT,
     teams: m.teams,
     battingTeam: batting,
-    toss: m.tossWinner ? { winner: m.tossWinner, choice: m.tossChoice || "" } : null,
+    toss: tossFrom(m),
     innings: innings.map((s) => ({
-      team: String(s.inning || "").replace(/\s*Inning.*$/i, "").replace(/,.*$/, ""),
+      team: teamLabel(s.inning, m.teams),
       r: s.r,
       w: s.w,
       o: s.o,
@@ -512,14 +590,21 @@ export default {
     }
 
     let payload;
+    let found = null;
+    let rows = [];
+    let upstreamHits = 0;
     try {
-      payload = await fetchUpstreamJson(env, `${UPSTREAM}?apikey=${env.CRICKET_API_KEY}&offset=0`);
+      const polled = await pollIndia(env, q.hits);
+      payload = polled.payload;
+      found = polled.found;
+      rows = polled.rows;
+      upstreamHits = polled.hits;
     } catch (err) {
       const fallback = cached ? cached.data : await withLastMatch(env, { live: false, match: null });
       return json({ ...fallback, cached: true, ageSeconds: age, upstreamError: String(err) }, cors);
     }
 
-    await bumpQuota(env, q.key, q.hits);
+    if (upstreamHits > 0) await addHits(env, q.key, q.hits, upstreamHits);
 
     if (payload.status !== "success") {
       const fallback = cached ? cached.data : await withLastMatch(env, { live: false, match: null });
@@ -530,10 +615,7 @@ export default {
     }
 
     // a poll that sees an India match end can resolve its pending calls
-    const ended = (payload.data || []).find((m) => {
-      const teams = m.teams || [];
-      return teams.some((t) => /^india$/i.test(String(t).trim())) && m.matchEnded;
-    });
+    const ended = rows.find((m) => isIndiaMatch(m) && m.matchEnded);
     if (ended) {
       const pending = await readPending(env);
       if (pending.includes(ended.id)) {
@@ -545,13 +627,12 @@ export default {
       }
     }
 
-    const found = pickIndiaMatch(payload.data || []);
     const state = found ? toState(found) : null;
     let body = {
       live: !!state,
       match: state,
       updatedAt: new Date().toISOString(),
-      hitsToday: q.hits + 1,
+      hitsToday: q.hits + upstreamHits,
       hitsLimit: (payload.info && payload.info.hitsLimit) || 100,
     };
     if (state) {
