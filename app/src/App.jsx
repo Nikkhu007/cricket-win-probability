@@ -26,6 +26,7 @@ export default function App() {
   const [matches, setMatches] = useState([]);
   const [detail, setDetail] = useState(null);
   const [live, setLive] = useState(null);
+  const [ended, setEnded] = useState(false);
   const [format, setFormat] = useState(QS.get("f") === "ODI" ? "ODI" : "T20");
   const [tab, setTab] = useState(
     ["set", "fantasy", "record"].includes(QS.get("tab")) && (QS.get("tab") !== "record" || RECORD_LIVE)
@@ -55,6 +56,7 @@ export default function App() {
   useEffect(() => {
     let alive = true;
     let timer = null;
+    let lastMatch = null;
     const tick = async () => {
       if (document.hidden) {
         timer = setTimeout(tick, 60000);
@@ -62,7 +64,20 @@ export default function App() {
       }
       const r = await fetchLive();
       if (!alive) return;
-      setLive((prev) => (r && r.ok ? r : prev && prev.ok ? prev : r));
+      if (r && r.ok && r.match) {
+        lastMatch = r.match;
+        setLive(r);
+        setEnded(!r.live);
+      } else if (r && r.ok && lastMatch) {
+        // the feed stops reporting the match once it is over: hold the last
+        // state and mark it ended instead of dropping the card
+        setEnded(true);
+      } else if (r && r.ok) {
+        setLive(r);
+        setEnded(false);
+      } else if (!lastMatch) {
+        setLive(r);
+      }
       timer = setTimeout(tick, r && r.ok && r.live ? 60000 : 300000);
     };
     tick();
@@ -267,8 +282,8 @@ export default function App() {
         </div>
       </div>
 
-      {live && live.ok && live.live && live.match && (
-        <LiveCard match={live.match} />
+      {live && live.ok && live.match && (
+        <LiveCard match={live.match} ended={ended} />
       )}
 
       <div className="tabs">
@@ -388,7 +403,7 @@ function Shell({ children }) { return <main className="app">{children}</main>; }
 // The live card covers both innings. In the first innings there is no target
 // yet, so it shows the same projection and likely-total band as replay, and
 // says plainly that the target is not set.
-function LiveCard({ match }) {
+function LiveCard({ match, ended = false }) {
   const [squad, setSquad] = useState(null);
   const [showSquad, setShowSquad] = useState(false);
   const first = match.phase === "first_innings";
@@ -410,10 +425,14 @@ function LiveCard({ match }) {
   const pct = p == null ? null : Math.round(p * 1000) / 10;
   return (
     <section className="live">
-      <div className="live-head"><span className="dot" /> LIVE · {match.format}</div>
+      <div className={`live-head${ended ? " ended" : ""}`}>
+        <span className="dot" /> {ended ? "MATCH ENDED" : "LIVE"} · {match.format}
+      </div>
       <div className="live-name">{match.name}</div>
       <div className={`tag ${first ? "tag-proj" : "tag-chase"}`}>
-        {first
+        {ended
+          ? `FINAL · ${first ? "batting side won" : "chasing side"}`
+          : first
           ? `PROJECTION · ${match.battingTeam ? `${match.battingTeam} to win` : "batting side wins"}`
           : "CHASE · chasing side wins"}
       </div>
