@@ -17,6 +17,10 @@ const TTL_MIDDLE = 180;      // chase, more than 30 balls left
 const TTL_DEATH = 60;        // chase, last five overs
 const TTL_IDLE = 1800;       // no live India match
 const SAFE_LIMIT = 90;
+// The last live India match state is kept so a cold open after the match can
+// still show the result instead of nothing. Cache only: no extra API calls.
+const LAST_KEY = "live:last";
+const LAST_WINDOW_MS = 12 * 60 * 60 * 1000;
 const ALLOWED_ORIGINS = [
   "https://cricket-win-probability-dyk.pages.dev",
   "http://localhost:5173",
@@ -63,6 +67,45 @@ async function writeCache(env, key, value) {
   } catch {
     /* cache is best effort */
   }
+}
+
+async function writeLast(env, body) {
+  try {
+    await env.CRICKET_CACHE.put(LAST_KEY, JSON.stringify({ at: Date.now(), data: body }), {
+      expirationTtl: 60 * 60 * 13,
+    });
+  } catch {
+    /* best effort */
+  }
+}
+
+// The stored ended state, or null when there is none, it is older than the
+// window, or the KV read failed. A null here keeps the old behaviour exactly.
+async function readLast(env) {
+  try {
+    const raw = await env.CRICKET_CACHE.get(LAST_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.data || !parsed.data.match) return null;
+    if (Date.now() - Number(parsed.at || 0) > LAST_WINDOW_MS) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+// Idle response: today's body, plus the last match state marked ended when one
+// is still inside the window.
+async function withLastMatch(env, body) {
+  const last = await readLast(env);
+  if (!last) return body;
+  return {
+    ...body,
+    live: false,
+    match: last.data.match,
+    ended: true,
+    endedAt: new Date(Number(last.at) || Date.now()).toISOString(),
+  };
 }
 
 async function quota(env) {
@@ -460,7 +503,7 @@ export default {
 
     const q = await quota(env);
     if (q.hits >= SAFE_LIMIT) {
-      const fallback = cached ? cached.data : { live: false, match: null };
+      const fallback = cached ? cached.data : await withLastMatch(env, { live: false, match: null });
       return json(
         { ...fallback, cached: true, ageSeconds: age, quotaExhausted: true, hitsToday: q.hits,
           note: `daily upstream limit reached (${SAFE_LIMIT} of 100 used); serving cached state` },
@@ -472,14 +515,14 @@ export default {
     try {
       payload = await fetchUpstreamJson(env, `${UPSTREAM}?apikey=${env.CRICKET_API_KEY}&offset=0`);
     } catch (err) {
-      const fallback = cached ? cached.data : { live: false, match: null };
+      const fallback = cached ? cached.data : await withLastMatch(env, { live: false, match: null });
       return json({ ...fallback, cached: true, ageSeconds: age, upstreamError: String(err) }, cors);
     }
 
     await bumpQuota(env, q.key, q.hits);
 
     if (payload.status !== "success") {
-      const fallback = cached ? cached.data : { live: false, match: null };
+      const fallback = cached ? cached.data : await withLastMatch(env, { live: false, match: null });
       return json(
         { ...fallback, cached: true, ageSeconds: age, upstreamError: payload.reason || payload.status },
         cors
@@ -504,13 +547,18 @@ export default {
 
     const found = pickIndiaMatch(payload.data || []);
     const state = found ? toState(found) : null;
-    const body = {
+    let body = {
       live: !!state,
       match: state,
       updatedAt: new Date().toISOString(),
       hitsToday: q.hits + 1,
       hitsLimit: (payload.info && payload.info.hitsLimit) || 100,
     };
+    if (state) {
+      await writeLast(env, body);
+    } else {
+      body = await withLastMatch(env, body);
+    }
     await writeCache(env, "live", { at: now, data: body });
     return json({ ...body, cached: false, ageSeconds: 0 }, cors);
   },

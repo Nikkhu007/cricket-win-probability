@@ -46,6 +46,15 @@ inside those windows, so a page reload costs nothing.
 
 `GET /health` -> `{"ok":true}`
 
+### After the match
+
+The last live India match state is kept in KV (`live:last`) with the time it
+was last seen live. Once the feed stops reporting the match, `/live` serves
+that state with `"live": false`, `"match": <last state>`, `"ended": true` and
+`"endedAt"`, for up to 12 hours, so a cold open still shows the result. It is
+cache only - no extra upstream calls - and if the KV read fails the response
+falls back to exactly the old `{"live": false, "match": null}`.
+
 ## Deploy
 
 ```bash
