@@ -84,3 +84,32 @@ two-hourly cron that spends an API call only when something is pending.
 Unresolved calls expire after three days. The app's Record tab reads it back.
 Verified with a test call: POST /call, then /record showed it pending; the test
 row was then removed so the public record starts empty.
+
+## Chase table: targets out to 300, and why the run rate is not clipped (v3.2, 2026-12-27)
+The shipped lookup table clamped the target axis at 240. A 260 chase was
+therefore evaluated as a shorter chase than it was, which overstated the
+chasing side: "60 needed off 30 with 7 wickets in hand" read 69.0% against a
+260 target instead of 76.5%.
+Re-exported with targets 100-300 in steps of 20 (8 buckets -> 11, cells
+537,600 -> 739,200, gzipped 93,126 -> 127,576 bytes, +34 KB). Browser table
+still matches the Python model: 400 random states across targets 160-300, mean
+absolute difference 0.010, p95 0.016, max 0.115 (at the 1% floor, where one
+uint8 step is 0.4 points). Control state at target 180 unchanged.
+
+### The current run rate is not clipped, on purpose
+The high end of the table (97-99% with nothing apparently behind it) was
+challenged as extrapolation and tested against 290,567 chase states from
+Cricsheet 2020+ men's T20Is before changing anything:
+- crr >= 12, 7+ wickets in hand, 18-26 balls left: 27 states, 100% observed
+  wins, model 100.0%
+- crr 11-12, same window: 57 states, 94.7% observed, model 97.6%
+- crr >= 13 anywhere: 7,550 states, 75.2% observed, model 74.8%
+A side scoring at 13+ an over late with wickets in hand really does win almost
+always, so clipping or damping the run rate would make the model less accurate
+where the data is thin but real. Do not re-open this without new evidence.
+
+### Delivery note: a new table needs a service-worker cache bump
+The service worker was serving returning visitors the previous table version,
+so a regenerated table never reached an installed app. Bumped the shell cache
+in `public/sw.js` (`wp-shell-v3`). Any future table regeneration must bump that
+version, or clients keep the old table indefinitely.
