@@ -13,5 +13,16 @@ createRoot(document.getElementById("root")).render(
 );
 
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  // A new deploy installs a new service worker and takes control of the page.
+  // Reload once when that happens, so a shipped fix reaches an app that was
+  // already open without anyone having to do it by hand. Only when a worker was
+  // already in charge: on a first visit there is nothing to replace.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
   window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
 }

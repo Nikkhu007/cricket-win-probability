@@ -15,6 +15,18 @@ const PAR_TARGET = { T20: 160, ODI: 280 };
 // live flag on its own.
 const FINAL_STATUS = /\b(won by|won the match|tied|tie\b|no result|abandoned|drawn)\b/i;
 const isFinalStatus = (s) => FINAL_STATUS.test(String(s || ""));
+
+// How old the score on screen is, in words. Reads from the payload's own
+// updatedAt, so a frozen card says so instead of looking live.
+function ageLabel(iso) {
+  if (!iso) return null;
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const min = Math.round(ms / 60000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  return `${Math.round(min / 60)} h ago`;
+}
 // The record tab needs the Worker's /record endpoint; flip this when it deploys.
 const RECORD_LIVE = true;
 
@@ -69,19 +81,30 @@ export default function App() {
     let stopped = false;
     let running = false;
 
+    let fails = 0;
+
     const schedule = (ms) => {
       clearTimeout(timer);
       if (alive && !stopped) timer = setTimeout(tick, ms);
     };
 
-    const tick = async () => {
+    // The Worker says how long its cache stays fresh, so the app asks exactly
+    // that often: a poll inside the window is answered from cache and costs no
+    // upstream call. Never faster than 30s, never slower than 15 minutes.
+    const waitFor = (r) => {
+      const next = Number(r && r.nextPollMs);
+      if (!Number.isFinite(next) || next <= 0) return 60000;
+      return Math.min(Math.max(next, 30000), 15 * 60000);
+    };
+
+    const tick = async (opts = {}) => {
       if (running) return;
       if (document.hidden) {
         schedule(60000);
         return;
       }
       running = true;
-      const r = await fetchLive();
+      const r = await fetchLive({ refresh: !!opts.refresh });
       running = false;
       if (!alive) return;
 
@@ -96,21 +119,24 @@ export default function App() {
         setLive({ ...r, match: m });
         setEnded(final);
         setDegraded(false);
+        fails = 0;
         if (final) {
           // the match is over: stop polling until the tab is opened again
           stopped = true;
           clearTimeout(timer);
           return;
         }
-        schedule(60000);
+        schedule(waitFor(r));
         return;
       }
 
       // A failed poll keeps the last good score on screen, but the card says it
       // is not updating instead of showing a stale score under a LIVE badge.
+      // Back off 30s, 60s, 2 min, 4 min, then every 5 min while it stays down.
+      fails += 1;
       setDegraded(true);
       if (!lastMatch) setLive(r);
-      schedule(60000);
+      schedule(Math.min(30000 * 2 ** (fails - 1), 5 * 60000));
     };
 
     // Coming back to the app is the one moment worth a fresh poll after the
@@ -119,10 +145,11 @@ export default function App() {
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
       stopped = false;
-      tick();
+      tick({ refresh: true });
     };
     document.addEventListener("visibilitychange", onVisible);
-    tick();
+    // opening the app is worth one real look, even inside the cache window
+    tick({ refresh: true });
     return () => {
       alive = false;
       clearTimeout(timer);
@@ -147,7 +174,11 @@ export default function App() {
         if (res.ok) {
           const html = await res.text();
           const hit = html.match(/assets\/index-[A-Za-z0-9_-]+\.js/);
-          if (alive && hit && !runningScripts().includes(hit[0])) setNewBuild(true);
+          if (alive && hit && !runningScripts().includes(hit[0])) {
+            // Nobody is looking: take the new build now instead of asking.
+            if (document.hidden) window.location.reload();
+            else setNewBuild(true);
+          }
         }
       } catch {
         /* offline: the next check tries again */
@@ -525,6 +556,7 @@ function LiveCard({ match, ended = false, degraded = false, updatedAt = null, st
   const updated = updatedAt
     ? new Date(updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : null;
+  const updatedAge = ageLabel(updatedAt);
   const first = match.phase === "first_innings";
   const totalBalls = match.format === "T20" ? 120 : 300;
   const ballsRemaining = first
@@ -550,13 +582,14 @@ function LiveCard({ match, ended = false, degraded = false, updatedAt = null, st
       </div>
       {degraded && !ended && (
         <div className="live-delayed">
-          The score is not updating{updated ? ` · last good update ${updated}` : ""}. What is below may be
-          old.
+          Not updating{updated ? ` · last score ${updated}` : ""}
+          {updatedAge ? ` (${updatedAge})` : ""}. What is below may be old.
         </div>
       )}
       {delayed && !degraded && (
         <div className="live-delayed">
-          The free feed is behind{lastMoved ? ` · last score update ${lastMoved}` : ""}. The score below may be old.
+          The feed is behind{lastMoved ? ` · last score update ${lastMoved}` : ""}
+          {updatedAge ? ` (${updatedAge})` : ""}. The score below may be old.
         </div>
       )}
       <div className="live-name">{match.name}</div>
@@ -593,6 +626,9 @@ function LiveCard({ match, ended = false, degraded = false, updatedAt = null, st
               <> · need {match.runsRequired} off {ballsRemaining}</>
             )}
           </div>
+          {updatedAge && updatedAge !== "just now" && (
+            <div className="live-updated">Updated {updatedAge}</div>
+          )}
         </>
       )}
       <div className="live-meta">

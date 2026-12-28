@@ -65,11 +65,17 @@ export async function fetchScorecard(matchId, timeoutMs = 8000) {
   }
 }
 
-export async function fetchLive(timeoutMs = 4000) {
+// `refresh` asks the Worker for one real upstream look even if its cache is
+// still inside the refresh window: it is what happens when a person opens the
+// app. Ordinary polls leave it off, so they cost the Worker nothing.
+export async function fetchLive({ refresh = false, timeoutMs = 6000 } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(LIVE_URL, { signal: ctrl.signal });
+    const res = await fetch(refresh ? `${LIVE_URL}?refresh=1` : LIVE_URL, {
+      signal: ctrl.signal,
+      cache: refresh ? "no-store" : "default",
+    });
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
     const data = await res.json();
     if (!data || typeof data.live !== "boolean") return { ok: false, reason: "bad payload" };

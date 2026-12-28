@@ -3,23 +3,70 @@
 // The CricAPI/cricketdata key lives only in the Worker secret CRICKET_API_KEY.
 // It is never in the repo and never reaches the browser.
 //
-// Free tier is 100 calls/day, so every response is cached in KV:
-//   - a live state is reused for TTL_LIVE seconds
-//   - "no live India match" is reused for TTL_IDLE seconds
-//   - upstream calls stop at SAFE_LIMIT and the last cached answer is served
-//     with quotaExhausted: true, so the app keeps working (fail soft).
+// Free tier is 100 calls/day, so every response is cached in KV and the refresh
+// window is worked out from the budget that is left (refreshWindow below):
+//   - a client poll inside the window costs nothing: it is answered from KV
+//   - the window widens as the day's budget is spent, so a whole match day fits
+//   - one refresh at a time, so a burst of visitors still costs one call
+//   - when the budget is gone the last good state is served with its age, and
+//     the client is told to back off, so nothing freezes silently.
 
 const UPSTREAM = "https://api.cricapi.com/v1/currentMatches";
 const SQUAD_API = "https://api.cricapi.com/v1/match_squad";
-// Adaptive cache: cheap in the middle overs, quick at the death.
-// Stretched on 27 Dec with the daily quota nearly gone: the free tier counts
-// every request, so a slow upstream that triggers retries can burn three hits
-// for one refresh. Fewer, reliable refreshes beat running dry mid-chase.
-const TTL_FIRST_INNINGS = 900;
-const TTL_MIDDLE = 1200;     // chase, more than 30 balls left
-const TTL_DEATH = 240;       // chase, last five overs
-const TTL_IDLE = 1800;       // no live India match
-const SAFE_LIMIT = 90;
+// The free tier counts every request, so a slow upstream that triggers retries
+// can burn several hits for one refresh. Fewer, reliable refreshes beat running
+// dry mid-chase.
+// --- refresh budget (pure functions; tools/budget_sim.mjs runs this exact text)
+// The free upstream allows 100 calls a day and every poll that reaches upstream
+// spends one, so the refresh window is worked out from the budget that is left
+// instead of from a fixed table. That is what keeps a full match day inside the
+// limit: the window widens by itself as the day is spent.
+const DAILY_BUDGET = 100;      // what cricketdata.org allows per day
+const SAFE_LIMIT = 92;         // stop calling upstream here, keeping a margin
+const RESERVE = 12;            // squads, the pending-resolution cron, scorecards
+const MIN_WINDOW_S = 120;      // never refresh upstream faster than every 2 min
+const MAX_WINDOW_S = 900;      // slowest live refresh, when the budget is nearly gone
+const MIN_PER_BALL = 0.75;     // a T20 innings runs about 90 min for 120 balls
+const CHANGE_OVER_MIN = 20;
+
+// How long the match still has to run, in minutes, from the state we hold.
+function minutesLeft(match) {
+  if (!match) return 0;
+  const perInnings = match.format === "T20" ? 120 : 300;
+  const ballsLeft = match.phase === "first_innings"
+    ? Math.max(perInnings - oversToBalls(match.overs), 0)
+    : Math.max(Number(match.ballsRemaining) || 0, 0);
+  const chaseToCome = match.phase === "first_innings" ? perInnings : 0;
+  return Math.max(5, (ballsLeft + chaseToCome) * MIN_PER_BALL + CHANGE_OVER_MIN);
+}
+
+// Seconds between upstream refreshes. null means: do not call upstream at all,
+// serve what is cached. `cost` is how many upstream calls one refresh takes:
+// one when the paging hint hits, more when the feed has to be searched.
+function refreshWindow(match, hitsToday, cost = 1) {
+  const left = SAFE_LIMIT - Number(hitsToday || 0) - RESERVE;
+  const perRefresh = Math.max(1, Number(cost) || 1);
+  if (left <= 0) return null;
+  const refreshesLeft = left / perRefresh;
+  if (!match) {
+    // Nothing live: the app is not showing a score, so a slow refresh costs
+    // nothing but the budget it saves for the match. A reader who opens the app
+    // still gets a fresh look through the ?refresh=1 path below.
+    const hoursLeft = Math.max(1, 24 - new Date().getUTCHours());
+    const seconds = (hoursLeft * 3600) / Math.max(1, refreshesLeft);
+    return Math.min(3600, Math.max(1800, Math.round(seconds)));
+  }
+  const perMinute = refreshesLeft / minutesLeft(match);
+  return Math.min(MAX_WINDOW_S, Math.max(MIN_WINDOW_S, Math.round(60 / perMinute)));
+}
+
+// What the client should wait before asking again: the cache window plus a
+// little, so a thousand open apps still cost one upstream call per window.
+function nextPollMs(windowSeconds, isLive) {
+  if (!isLive || windowSeconds === null) return 15 * 60 * 1000;
+  return Math.max(MIN_WINDOW_S, windowSeconds + 15) * 1000;
+}
+// --- end refresh budget ---
 // The last live India match state is kept so a cold open after the match can
 // still show the result instead of nothing. Cache only: no extra API calls.
 const LAST_KEY = "live:last";
@@ -41,14 +88,6 @@ function corsHeaders(origin) {
   };
 }
 
-function cacheTtl(data) {
-  if (!data || !data.live || !data.match) return TTL_IDLE;
-  const m = data.match;
-  if (m.phase === "first_innings") return TTL_FIRST_INNINGS;
-  if (typeof m.ballsRemaining === "number" && m.ballsRemaining <= 30) return TTL_DEATH;
-  return TTL_MIDDLE;
-}
-
 // Did the feed's picture of the match change between two polls?
 function sameState(a, b) {
   if (!a || !b) return false;
@@ -63,8 +102,8 @@ function sameState(a, b) {
 
 // How long without a change before the card should say the feed is behind.
 // Twice the refresh window, and never under 12 minutes.
-function staleAfter(ttl) {
-  return Math.max(720, ttl * 2);
+function staleAfter(windowSeconds) {
+  return Math.max(720, (windowSeconds || MAX_WINDOW_S) * 2);
 }
 
 // Squad list for a match, cached for six hours. Costs one upstream hit the
@@ -204,6 +243,82 @@ async function readCache(env, key) {
   }
 }
 
+// Edge cache in front of KV. KV is eventually consistent: a replica can serve a
+// value written a minute ago, which is how a poll that looks fresh to the Worker
+// still reached upstream. The colo cache is consistent here and costs nothing,
+// so it is what actually keeps N client polls down to one upstream call.
+function edgeKey(request) {
+  const u = new URL(request.url);
+  return new Request(`${u.origin}/live`, { method: "GET" });
+}
+
+async function edgeGet(request) {
+  try {
+    const res = await caches.default.match(edgeKey(request));
+    if (!res) return null;
+    const parsed = await res.json();
+    if (!parsed || !parsed.at || !parsed.data) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function edgePut(request, entry, seconds) {
+  try {
+    const res = new Response(JSON.stringify(entry), {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": `public, max-age=${Math.max(60, Math.round(seconds))}`,
+      },
+    });
+    await caches.default.put(edgeKey(request), res);
+  } catch {
+    /* the edge cache is an optimisation, never a requirement */
+  }
+}
+
+// What one refresh actually costs in upstream calls. Searching the feed for a
+// match that is not there costs a call per page, so the planner is told the
+// measured average rather than assuming one.
+const COST_KEY = "poll:cost";
+async function readCost(env) {
+  const c = await readCache(env, COST_KEY);
+  return c && Number(c.ewma) > 0 ? Number(c.ewma) : 1;
+}
+async function writeCost(env, spent) {
+  const prev = await readCost(env);
+  const ewma = Math.round((prev * 0.7 + Math.max(1, spent) * 0.3) * 100) / 100;
+  await writeCache(env, COST_KEY, { ewma });
+}
+
+// A full search of the feed costs a call per page, so an idle refresh looks at
+// the first page only and a full sweep happens on a forced refresh (someone
+// opened the app) or every FULL_SCAN_MS.
+const FULL_SCAN_KEY = "scan:full";
+const FULL_SCAN_MS = 45 * 60 * 1000;
+async function fullScanDue(env) {
+  const at = Number(await readCache(env, FULL_SCAN_KEY).then((v) => (v && v.at) || 0));
+  return Date.now() - at > FULL_SCAN_MS;
+}
+async function markFullScan(env) {
+  await writeCache(env, FULL_SCAN_KEY, { at: Date.now() });
+}
+
+// Best-effort single flight. KV is eventually consistent, so this is a dampener
+// rather than a true mutex: it stops a burst of visitors spending a call each.
+const LOCK_KEY = "poll:lock";
+async function pollLocked(env) {
+  try {
+    const held = await env.CRICKET_CACHE.get(LOCK_KEY);
+    if (held && Date.now() - (Number(held) || 0) < 90 * 1000) return true;
+    await env.CRICKET_CACHE.put(LOCK_KEY, String(Date.now()), { expirationTtl: 90 });
+    return false;
+  } catch {
+    return false; // a cache problem must never stop a refresh
+  }
+}
+
 async function writeCache(env, key, value) {
   try {
     await env.CRICKET_CACHE.put(key, JSON.stringify(value), { expirationTtl: 3600 });
@@ -327,7 +442,7 @@ function oversToBalls(o) {
 
 const OFFSET_KEY = "india:offset";
 const PAGE_SIZE = 25;
-const MAX_PAGES = 6;
+const MAX_PAGES = 3;
 
 function isIndiaMatch(m) {
   return (m.teams || []).some((t) => /^india$/i.test(String(t).trim()));
@@ -336,12 +451,12 @@ function isIndiaMatch(m) {
 // currentMatches pages at 25 rows and a busy day has 70+ matches, so the India
 // match is often not on the first page. Try the offset that worked last time
 // first (so a live poll normally costs one call), then the rest in order.
-async function pollIndia(env, startHits) {
+async function pollIndia(env, startHits, maxPages = MAX_PAGES) {
   const raw = await env.CRICKET_CACHE.get(OFFSET_KEY).catch(() => null);
   const hint = raw !== null && raw !== undefined && Number.isFinite(Number(raw)) ? Number(raw) : null;
   const order = [];
   if (hint !== null) order.push(hint);
-  for (let o = 0; o < PAGE_SIZE * MAX_PAGES; o += PAGE_SIZE) if (!order.includes(o)) order.push(o);
+  for (let o = 0; o < PAGE_SIZE * maxPages; o += PAGE_SIZE) if (!order.includes(o)) order.push(o);
 
   const rows = [];
   let first = null;
@@ -710,28 +825,64 @@ export default {
     if (url.pathname !== "/live") return json({ error: "not found" }, cors, 404);
 
     const now = Date.now();
-    const cached = await readCache(env, "live");
+    // no-store for the browser: the Worker already serves from its own caches,
+    // and a browser copy would hide the age the card shows.
+    const liveCors = { ...cors, "Cache-Control": "no-store" };
+    // the colo copy first (consistent), then the shared KV copy
+    const cached = (await edgeGet(request)) || (await readCache(env, "live"));
     const age = cached ? Math.floor((now - cached.at) / 1000) : null;
-    const ttl = cacheTtl(cached && cached.data);
-    if (cached && age !== null && age < ttl) {
-      const body = { ...cached.data, cached: true, ageSeconds: age };
+    const q = await quota(env);
+    const cachedMatch = cached && cached.data && cached.data.match ? cached.data.match : null;
+    const cachedLive = cached && cached.data && cached.data.live ? cachedMatch : null;
+    const cost = await readCost(env);
+    const window = refreshWindow(cachedLive, q.hits, cost);
+    const budget = { hitsToday: q.hits, hitsLimit: DAILY_BUDGET, refreshSeconds: window };
+
+    // Opening the app is worth one real refresh even inside the window, so a
+    // match that started while the cache was idle shows up at once. Capped by
+    // the budget and by the same lock as every other poll.
+    const asked = url.searchParams.get("refresh") === "1";
+    const forced = asked && age !== null && age > 60 && window !== null;
+
+    // 1. Fresh enough: answer from the cache. This is the step that keeps client
+    // polls from turning into upstream calls, however many apps are open.
+    if (cached && age !== null && (window === null || age < window) && !forced) {
+      const body = { ...cached.data, cached: true, ageSeconds: age, ...budget };
+      body.nextPollMs = nextPollMs(window, !!(body.live && body.match));
       if (body.live && body.match) {
         const changedAt = Number(cached.changedAt) || Number(cached.at) || now;
         body.stateChangedAt = new Date(changedAt).toISOString();
         body.staleSeconds = Math.round((now - changedAt) / 1000);
-        body.staleAfterSeconds = staleAfter(ttl);
+        body.staleAfterSeconds = staleAfter(window);
       }
-      return json(body, cors);
+      return json(body, liveCors);
     }
 
-    const q = await quota(env);
-    if (q.hits >= SAFE_LIMIT) {
+    // 2. Budget spent: serve the last good score, say so, and let the client back
+    // off. Nothing freezes without the card saying how old it is.
+    if (window === null) {
       const fallback = cached ? cached.data : await withLastMatch(env, { live: false, match: null });
       return json(
-        { ...fallback, cached: true, ageSeconds: age, quotaExhausted: true, hitsToday: q.hits,
-          note: `daily upstream limit reached (${SAFE_LIMIT} of 100 used); serving cached state` },
-        cors
+        {
+          ...fallback,
+          cached: true,
+          ageSeconds: age,
+          quotaExhausted: true,
+          ...budget,
+          nextPollMs: nextPollMs(null, false),
+          note: `daily upstream budget spent (${q.hits} of ${DAILY_BUDGET}); serving the last good score`,
+        },
+        liveCors
       );
+    }
+
+    // 3. One refresh at a time: another request is already asking upstream, so
+    // this one answers from the cache instead of spending a second call.
+    if (await pollLocked(env)) {
+      const fallback = cached
+        ? { ...cached.data, cached: true, ageSeconds: age }
+        : await withLastMatch(env, { live: false, match: null });
+      return json({ ...fallback, waiting: true, ...budget, nextPollMs: 30000 }, liveCors);
     }
 
     let payload;
@@ -739,23 +890,42 @@ export default {
     let rows = [];
     let upstreamHits = 0;
     try {
-      const polled = await pollIndia(env, q.hits);
+      // With a match in hand the paging hint normally hits on the first page, so
+      // allow the full search; when nothing is live, a single page is enough
+      // unless this is a forced refresh or the periodic sweep is due.
+      const liveScan = !!cachedLive;
+      const sweep = liveScan || forced || (await fullScanDue(env));
+      if (!liveScan && sweep) await markFullScan(env);
+      const polled = await pollIndia(env, q.hits, sweep ? MAX_PAGES : 1);
       payload = polled.payload;
       found = polled.found;
       rows = polled.rows;
       upstreamHits = polled.hits;
     } catch (err) {
       const fallback = cached ? cached.data : await withLastMatch(env, { live: false, match: null });
-      return json({ ...fallback, cached: true, ageSeconds: age, upstreamError: String(err) }, cors);
+      return json(
+        { ...fallback, cached: true, ageSeconds: age, upstreamError: String(err), ...budget, nextPollMs: 300000 },
+        liveCors
+      );
     }
 
-    if (upstreamHits > 0) await addHits(env, q.key, q.hits, upstreamHits);
+    if (upstreamHits > 0) {
+      await addHits(env, q.key, q.hits, upstreamHits);
+      await writeCost(env, upstreamHits);
+    }
 
     if (payload.status !== "success") {
       const fallback = cached ? cached.data : await withLastMatch(env, { live: false, match: null });
       return json(
-        { ...fallback, cached: true, ageSeconds: age, upstreamError: payload.reason || payload.status },
-        cors
+        {
+          ...fallback,
+          cached: true,
+          ageSeconds: age,
+          upstreamError: payload.reason || payload.status,
+          ...budget,
+          nextPollMs: 300000,
+        },
+        liveCors
       );
     }
 
@@ -790,13 +960,13 @@ export default {
       match: state,
       updatedAt: new Date().toISOString(),
       hitsToday: q.hits + upstreamHits,
-      hitsLimit: (payload.info && payload.info.hitsLimit) || 100,
+      hitsLimit: (payload.info && payload.info.hitsLimit) || DAILY_BUDGET,
     };
     let changedAt = now;
     if (state) {
       if (found.hasSquad) {
         const squadBody = await squadFor(env, found.id, {
-          allowFetch: q.hits + upstreamHits < SAFE_LIMIT - 5,
+          allowFetch: q.hits + upstreamHits < SAFE_LIMIT - RESERVE,
         });
         if (squadBody && squadBody.squads && squadBody.squads.length) body.squads = squadBody.squads;
       }
@@ -804,7 +974,7 @@ export default {
       if (prev && sameState(prev, state)) changedAt = Number(cached.changedAt) || Number(cached.at) || now;
       body.stateChangedAt = new Date(changedAt).toISOString();
       body.staleSeconds = Math.round((now - changedAt) / 1000);
-      body.staleAfterSeconds = staleAfter(cacheTtl(body));
+      body.staleAfterSeconds = staleAfter(refreshWindow(body.match, q.hits + upstreamHits, upstreamHits || cost));
       await writeLast(env, body);
     } else if (finalState) {
       // the feed still lists the finished match: show its result, not the last
@@ -814,7 +984,22 @@ export default {
     } else {
       body = await withLastMatch(env, body);
     }
-    await writeCache(env, "live", { at: now, changedAt, data: body });
-    return json({ ...body, cached: false, ageSeconds: 0 }, cors);
+    const spent = q.hits + upstreamHits;
+    const nextWindow = refreshWindow(body.live && body.match ? body.match : null, spent, upstreamHits || cost);
+    const entry = { at: now, changedAt, data: body };
+    await writeCache(env, "live", entry);
+    await edgePut(request, entry, nextWindow === null ? MAX_WINDOW_S : nextWindow);
+    return json(
+      {
+        ...body,
+        cached: false,
+        ageSeconds: 0,
+        hitsToday: spent,
+        hitsLimit: DAILY_BUDGET,
+        refreshSeconds: nextWindow,
+        nextPollMs: nextPollMs(nextWindow, !!(body.live && body.match)),
+      },
+      liveCors
+    );
   },
 };
