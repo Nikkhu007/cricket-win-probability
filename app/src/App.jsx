@@ -8,6 +8,13 @@ const Fantasy = lazy(() => import("./Fantasy.jsx"));
 const Record = lazy(() => import("./Record.jsx"));
 
 const PAR_TARGET = { T20: 160, ODI: 280 };
+
+// A status that reads like a result means the match is over, whatever the feed's
+// own flag says. The upstream feed can keep matchEnded false after the last ball,
+// and a payload held in a cache can be hours old, so the card never trusts the
+// live flag on its own.
+const FINAL_STATUS = /\b(won by|won the match|tied|tie\b|no result|abandoned|drawn)\b/i;
+const isFinalStatus = (s) => FINAL_STATUS.test(String(s || ""));
 // The record tab needs the Worker's /record endpoint; flip this when it deploys.
 const RECORD_LIVE = true;
 
@@ -27,6 +34,8 @@ export default function App() {
   const [detail, setDetail] = useState(null);
   const [live, setLive] = useState(null);
   const [ended, setEnded] = useState(false);
+  const [degraded, setDegraded] = useState(false);
+  const [newBuild, setNewBuild] = useState(false);
   const [format, setFormat] = useState(QS.get("f") === "ODI" ? "ODI" : "T20");
   const [tab, setTab] = useState(
     ["set", "fantasy", "record"].includes(QS.get("tab")) && (QS.get("tab") !== "record" || RECORD_LIVE)
@@ -57,31 +66,104 @@ export default function App() {
     let alive = true;
     let timer = null;
     let lastMatch = null;
+    let stopped = false;
+    let running = false;
+
+    const schedule = (ms) => {
+      clearTimeout(timer);
+      if (alive && !stopped) timer = setTimeout(tick, ms);
+    };
+
     const tick = async () => {
+      if (running) return;
       if (document.hidden) {
-        timer = setTimeout(tick, 60000);
+        schedule(60000);
         return;
       }
+      running = true;
       const r = await fetchLive();
+      running = false;
       if (!alive) return;
-      if (r && r.ok && r.match) {
-        lastMatch = r.match;
-        setLive(r);
-        setEnded(!r.live);
-      } else if (r && r.ok && lastMatch) {
-        // the feed stops reporting the match once it is over: hold the last
-        // state and mark it ended instead of dropping the card
-        setEnded(true);
-      } else if (r && r.ok) {
-        setLive(r);
-        setEnded(false);
-      } else if (!lastMatch) {
-        setLive(r);
+
+      if (r && r.ok) {
+        const m = r.match || lastMatch || null;
+        if (r.match) lastMatch = r.match;
+        // The payload decides what the card says. A match whose own status
+        // already reads like a result is over even if the flag still says live,
+        // so a lagging or cached payload cannot leave a LIVE badge on a
+        // finished match.
+        const final = !!r.ended || !r.live || isFinalStatus(m && m.status);
+        setLive({ ...r, match: m });
+        setEnded(final);
+        setDegraded(false);
+        if (final) {
+          // the match is over: stop polling until the tab is opened again
+          stopped = true;
+          clearTimeout(timer);
+          return;
+        }
+        schedule(60000);
+        return;
       }
-      timer = setTimeout(tick, r && r.ok && r.live ? 60000 : 300000);
+
+      // A failed poll keeps the last good score on screen, but the card says it
+      // is not updating instead of showing a stale score under a LIVE badge.
+      setDegraded(true);
+      if (!lastMatch) setLive(r);
+      schedule(60000);
     };
+
+    // Coming back to the app is the one moment worth a fresh poll after the
+    // match is over: it picks up the result, or a new match, without polling
+    // all day on a phone.
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      stopped = false;
+      tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     tick();
-    return () => { alive = false; clearTimeout(timer); };
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
+  // A deploy only reaches a page that reloads: an open tab keeps running the
+  // bundle it loaded with, which is how a finished match can sit on screen under
+  // a LIVE badge hours after a fix shipped. Compare the live index.html with the
+  // script this page is running and offer a reload when they differ.
+  useEffect(() => {
+    let alive = true;
+    let timer = null;
+    const runningScripts = () =>
+      [...document.querySelectorAll('script[type="module"][src]')]
+        .map((s) => s.getAttribute("src") || "")
+        .join(" ");
+    const check = async () => {
+      try {
+        const res = await fetch("./index.html", { cache: "no-store" });
+        if (res.ok) {
+          const html = await res.text();
+          const hit = html.match(/assets\/index-[A-Za-z0-9_-]+\.js/);
+          if (alive && hit && !runningScripts().includes(hit[0])) setNewBuild(true);
+        }
+      } catch {
+        /* offline: the next check tries again */
+      }
+      if (alive) timer = setTimeout(check, 15 * 60000);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    timer = setTimeout(check, 20000);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   // The number the live card shows, at the top level, so it can be logged.
@@ -265,6 +347,11 @@ export default function App() {
       <div className="row-head">
         <h1>Chase win probability</h1>
         <div className="head-right">
+          {newBuild && (
+            <button className="newbuild" onClick={() => window.location.reload()}>
+              New version · Reload
+            </button>
+          )}
           <a
             className="watch-head"
             href="https://www.jiohotstar.com/in/sports/cricket"
@@ -286,6 +373,8 @@ export default function App() {
         <LiveCard
           match={live.match}
           ended={ended}
+          degraded={degraded}
+          updatedAt={live.updatedAt}
           stale={{
             seconds: live.staleSeconds,
             after: live.staleAfterSeconds,
@@ -411,7 +500,7 @@ function Shell({ children }) { return <main className="app">{children}</main>; }
 // The live card covers both innings. In the first innings there is no target
 // yet, so it shows the same projection and likely-total band as replay, and
 // says plainly that the target is not set.
-function LiveCard({ match, ended = false, stale = null }) {
+function LiveCard({ match, ended = false, degraded = false, updatedAt = null, stale = null }) {
   const [squad, setSquad] = useState(null);
   const [showSquad, setShowSquad] = useState(false);
   const [card, setCard] = useState(null);
@@ -433,6 +522,9 @@ function LiveCard({ match, ended = false, stale = null }) {
   const lastMoved = stale && stale.changedAt
     ? new Date(stale.changedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : null;
+  const updated = updatedAt
+    ? new Date(updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : null;
   const first = match.phase === "first_innings";
   const totalBalls = match.format === "T20" ? 120 : 300;
   const ballsRemaining = first
@@ -452,38 +544,57 @@ function LiveCard({ match, ended = false, stale = null }) {
   const pct = p == null ? null : Math.round(p * 1000) / 10;
   return (
     <section className="live">
-      <div className={`live-head${ended ? " ended" : delayed ? " delayed" : ""}`}>
-        <span className="dot" /> {ended ? "MATCH ENDED" : delayed ? "FEED DELAYED" : "LIVE"} · {match.format}
+      <div className={`live-head${ended ? " ended" : degraded ? " stale" : delayed ? " delayed" : ""}`}>
+        <span className="dot" />{" "}
+        {ended ? "MATCH ENDED" : degraded ? "NOT UPDATING" : delayed ? "FEED DELAYED" : "LIVE"} · {match.format}
       </div>
-      {delayed && (
+      {degraded && !ended && (
+        <div className="live-delayed">
+          The score is not updating{updated ? ` · last good update ${updated}` : ""}. What is below may be
+          old.
+        </div>
+      )}
+      {delayed && !degraded && (
         <div className="live-delayed">
           The free feed is behind{lastMoved ? ` · last score update ${lastMoved}` : ""}. The score below may be old.
         </div>
       )}
       <div className="live-name">{match.name}</div>
-      <div className={`tag ${first ? "tag-proj" : "tag-chase"}`}>
-        {ended
-          ? `FINAL · ${first ? "batting side won" : "chasing side"}`
-          : first
-          ? `PROJECTION · ${match.battingTeam ? `${match.battingTeam} to win` : "batting side wins"}`
-          : "CHASE · chasing side wins"}
-      </div>
-      <div className="live-prob">{pct == null ? "—" : pct}<span>%</span></div>
-      <ProbBar
-        p={p}
-        chaseLabel={first ? "Batting side" : "Chasing side"}
-        otherLabel="Bowling side"
-      />
-      <div className="live-state">
-        {match.score}/{match.wickets} after {match.overs} ov
-        {first ? (
-          <> · likely <b>{band ? `${band[0]}–${band[1]}` : "—"}</b> · target not yet set</>
-        ) : ended ? (
-          <> · final</>
-        ) : (
-          <> · need {match.runsRequired} off {ballsRemaining}</>
-        )}
-      </div>
+      {ended ? (
+        <div className="live-result">
+          <div className="live-result-line">{resultLine(match)}</div>
+          <div className="live-innings">
+            {(match.innings || []).map((i, k) => (
+              <span key={k} className="live-innings-row">
+                <b>{i.team}</b> {i.r}/{i.w} <span className="live-overs">({i.o} ov)</span>
+              </span>
+            ))}
+          </div>
+          <div className="live-updated">{updated ? `Final · feed updated ${updated}` : "Final"}</div>
+        </div>
+      ) : (
+        <>
+          <div className={`tag ${first ? "tag-proj" : "tag-chase"}`}>
+            {first
+              ? `PROJECTION · ${match.battingTeam ? `${match.battingTeam} to win` : "batting side wins"}`
+              : "CHASE · chasing side wins"}
+          </div>
+          <div className="live-prob">{pct == null ? "—" : pct}<span>%</span></div>
+          <ProbBar
+            p={p}
+            chaseLabel={first ? "Batting side" : "Chasing side"}
+            otherLabel="Bowling side"
+          />
+          <div className="live-state">
+            {match.score}/{match.wickets} after {match.overs} ov
+            {first ? (
+              <> · likely <b>{band ? `${band[0]}–${band[1]}` : "—"}</b> · target not yet set</>
+            ) : (
+              <> · need {match.runsRequired} off {ballsRemaining}</>
+            )}
+          </div>
+        </>
+      )}
       <div className="live-meta">
         {match.teams && <div className="live-teams">{match.teams.join(" vs ")}</div>}
         {match.venue && <div className="live-venue">{match.venue}</div>}
@@ -492,7 +603,7 @@ function LiveCard({ match, ended = false, stale = null }) {
             {match.toss.winner} won the toss and chose to {match.toss.choice || "bat"}
           </div>
         )}
-        {match.innings && match.innings.length > 0 && (
+        {!ended && match.innings && match.innings.length > 0 && (
           <div className="live-innings">
             {match.innings.map((i, k) => (
               <span key={k}>
@@ -538,7 +649,7 @@ function LiveCard({ match, ended = false, stale = null }) {
           </div>
         )}
       </div>
-      <div className="live-status">{match.status}</div>
+      {!ended && <div className="live-status">{match.status}</div>}
       <div className="live-actions">
         {card && card.url && (
           <a
@@ -561,6 +672,22 @@ function LiveCard({ match, ended = false, stale = null }) {
       </div>
     </section>
   );
+}
+
+// The result in words, for the ended card. The feed's own status is the truth
+// when it says what happened; otherwise it is read off the two innings.
+function resultLine(match) {
+  const status = String((match && match.status) || "").trim();
+  if (isFinalStatus(status)) return status;
+  const inn = (match && match.innings) || [];
+  if (inn.length >= 2) {
+    const a = inn[0];
+    const b = inn[1];
+    if (a.r > b.r) return `${a.team} won by ${a.r - b.r} run${a.r - b.r === 1 ? "" : "s"}`;
+    if (b.r > a.r) return `${b.team} won by ${10 - b.w} wicket${10 - b.w === 1 ? "" : "s"}`;
+    return "Match tied";
+  }
+  return "Match ended";
 }
 
 function oversToBalls(o) {

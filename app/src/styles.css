@@ -141,6 +141,15 @@ h1 { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, s
 .live-head.ended .dot { background: var(--muted); }
 .live-head.delayed { color: var(--warn); }
 .live-head.delayed .dot { background: var(--warn); }
+.live-head.stale { color: var(--warn); }
+.live-head.stale .dot { background: var(--warn); }
+.live-result { margin: 8px 0 2px; }
+.live-result-line { font-size: 21px; font-weight: 700; letter-spacing: -0.4px; line-height: 1.25; color: var(--text); }
+.live-innings-row { display: block; font-size: 14px; line-height: 1.6; }
+.live-innings-row b { font-weight: 650; }
+.live-overs { color: var(--muted); font-weight: 500; }
+.live-updated { margin-top: 6px; font-size: 11px; color: var(--muted-2); }
+.newbuild { font-family: ui-sans-serif, system-ui, sans-serif; font-size: 10.5px; font-weight: 700; color: var(--forest); background: var(--card); border: 1px solid var(--line-strong); border-radius: 999px; padding: 5px 9px; cursor: pointer; letter-spacing: 0.04em; }
 .live-delayed { font-size: 11px; color: var(--warn); margin: 4px 0 0; line-height: 1.45; }
 .live-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
 .live-actions .scorecard { background: var(--forest); color: var(--accent-ink); font-size: 12px; font-weight: 700; padding: 8px 12px; border-radius: 999px; text-decoration: none; }

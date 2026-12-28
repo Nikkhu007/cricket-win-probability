@@ -1,7 +1,7 @@
 // Offline shell. Navigations go to the network first so a deploy is picked up
 // immediately, and fall back to the cached shell when offline. Hashed assets are
 // cache-first (their names change on every build); data is stale-while-revalidate.
-const CACHE = "wp-shell-v2";
+const CACHE = "wp-shell-v4";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./data/manifest.json"];
 
 self.addEventListener("install", (e) => {
